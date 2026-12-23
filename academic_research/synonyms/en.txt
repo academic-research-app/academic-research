@@ -1,0 +1,18 @@
+# Synonym dictionary. Edit it as you like: it should reflect your own field.
+# Each line is a group: a search for one word also finds the others. Separate them with commas.
+# Inflections are automatic: "survey" already covers "surveys" and "surveyed".
+# Lines starting with # are comments.
+
+study, research, investigation, inquiry
+sample, participants, respondents, subjects
+survey, questionnaire
+effect, impact, influence
+increase, growth, rise
+decrease, reduction, decline
+association, correlation, relationship
+method, methodology, approach, procedure
+result, finding, outcome
+limitation, shortcoming, constraint
+burnout, exhaustion, occupational stress
+adolescent, teenager, young people
+elderly, older adults, aging

@@ -1,0 +1,14 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Academic Research
+GenericName=PDF research assistant
+GenericName[pt_BR]=Assistente de pesquisa em PDFs
+Comment=Search your Zotero PDFs and cite them in LaTeX
+Comment[pt_BR]=Pesquise os PDFs do seu Zotero e cite em LaTeX
+Exec=academic-research
+Icon=academic-research
+Terminal=false
+StartupWMClass=academic-research
+Categories=Education;Science;
+Keywords=zotero;latex;bibtex;biblatex;citation;pdf;

@@ -1,0 +1,18 @@
+# Dicionário de sinônimos. Edite à vontade: ele deve refletir a sua área.
+# Cada linha é um grupo: quem busca uma palavra acha também as outras. Separe por vírgulas.
+# As flexões são automáticas: "pesquisa" já cobre "pesquisas" e "pesquisar".
+# Linhas que começam com # são comentários.
+
+estudo, pesquisa, investigação
+amostra, participantes, respondentes, sujeitos
+questionário, survey, enquete
+efeito, impacto, influência
+aumento, crescimento, elevação
+redução, diminuição, queda
+associação, correlação, relação
+método, metodologia, abordagem, procedimento
+resultado, achado, desfecho
+limitação, restrição
+esgotamento, burnout, exaustão, estresse ocupacional
+adolescente, jovem, juventude
+idoso, envelhecimento, terceira idade

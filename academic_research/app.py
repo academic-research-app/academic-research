@@ -1,0 +1,1797 @@
+#!/usr/bin/env python3
+"""The Academic Research window. All processing is local."""
+import logging
+import os
+import shutil
+import sys
+import uuid
+from pathlib import Path
+
+from PySide6.QtCore import QObject, QRunnable, QSettings, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtGui import QColor, QGuiApplication, QIcon, QKeySequence, QShortcut
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QCompleter, QFormLayout,
+    QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLineEdit, QMainWindow, QMenu, QMessageBox,
+    QPlainTextEdit, QProgressBar, QSpinBox, QSplitter, QStackedWidget, QTabWidget, QTextBrowser, QToolButton,
+    QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QWidgetAction, QButtonGroup)
+
+from . import indexer as A
+from . import widgets as C
+from . import manuscript as L
+from . import dialogs as D
+from . import export as E
+from . import core as N
+from . import tex as T
+from .widgets import botao, rotulo, tema_claro
+from .reader import radicais_do_trecho
+from .pdf_engine import Motor
+from . import __version__, settings as S
+from .i18n import tr, trn
+from .reader_panel import PainelLeitor
+
+
+def criar_atalho(pasta=None, comando=None):
+    """Adds the application to the desktop menu of the current user."""
+    pasta = Path(pasta or Path(os.environ.get('XDG_DATA_HOME') or Path.home()/'.local/share')/'applications')
+    exe = str(comando or shutil.which('academic-research') or Path(sys.argv[0]).resolve())
+    for sinal in ('\\', '"', '`', '$'):
+        exe = exe.replace(sinal, '\\'+sinal)
+    exe = exe.replace('%', '%%')
+    texto = (S.HERE/'academic-research.desktop').read_text(encoding='utf-8')
+    texto = texto.replace('Exec=academic-research', f'Exec="{exe}"').replace('Icon=academic-research', f'Icon={S.ICON}')
+    pasta.mkdir(parents=True, exist_ok=True)
+    caminho = pasta/'academic-research.desktop'
+    caminho.write_text(texto, encoding='utf-8')
+    return caminho
+
+
+def identidade_aplicativo(app):
+    app.setApplicationName('academic-research')
+    app.setApplicationDisplayName('Academic Research')
+    QGuiApplication.setDesktopFileName('academic-research')
+    app.setWindowIcon(QIcon(str(S.ICON)))
+    if sys.platform.startswith('linux'):
+        # Linux limits comm/PR_SET_NAME to 15 bytes (academic-research has 17).
+        import ctypes
+        libc = ctypes.CDLL(None, use_errno=True)
+        if libc.prctl(15, b'academic-research', 0, 0, 0) != 0:
+            logging.warning('Could not change the short process name')
+
+
+class Sinais(QObject):
+    resultado = Signal(object)
+    erro = Signal(str)
+    progresso = Signal(int, str)
+    fim = Signal()
+
+
+class Tarefa(QRunnable):
+    def __init__(self, funcao):
+        super().__init__()
+        self.funcao = funcao
+        self.sinais = Sinais()
+
+    def run(self):
+        try:
+            try:
+                self.sinais.resultado.emit(self.funcao(self.sinais.progresso.emit))
+            except RuntimeError:
+                raise
+            except Exception as e:
+                logging.exception('Failure in a local operation')
+                self.sinais.erro.emit(str(e) or type(e).__name__)
+            finally:
+                self.sinais.fim.emit()
+        except RuntimeError:
+            logging.warning('The window closed before the operation finished')
+
+
+class LinhaOrdenavel(QTreeWidgetItem):
+    """A table row that sorts by value, not by how the text looks."""
+    def __lt__(self, outra):
+        col = self.treeWidget().sortColumn() if self.treeWidget() else 0
+        a, b = self.data(col, Qt.UserRole+1), outra.data(col, Qt.UserRole+1)
+        if a is None or b is None:
+            return N.P.sem_acento(self.text(col)).casefold() < N.P.sem_acento(outra.text(col)).casefold()
+        return a < b
+
+
+class Janela(QMainWindow):
+    def __init__(self, banco=N.BANCO, config=None):
+        super().__init__()
+        tema_claro(QApplication.instance())
+        self.banco = banco
+        config = Path(config) if config else Path(banco).parent/'window.ini'
+        config.parent.mkdir(parents=True, exist_ok=True)
+        self.config = QSettings(str(config), QSettings.IniFormat)
+        N.iniciar(banco)
+        self.setWindowTitle('Academic Research')
+        self.setWindowIcon(QIcon(str(S.ICON)))
+        self.pool = QThreadPool(self)
+        self.pool.setMaxThreadCount(3)
+        self.tarefas = {}
+        self.fechando = False
+        self.atualizando = False
+        self.passagem = None                 # the last passage opened, from any tab
+        self.resultados = []
+        self.resultado = None
+        self.contexto = None
+        self.obras = []
+        self.busca_versao = self.livro_versao = self.conferencia_versao = 0
+        self.desligados = set()
+        self.obras_escolhidas = set()
+        self.livro_filtrado = None
+        self.cache_vocabulario = {}
+        self.cache_registros = (None, [])
+        self.situacoes = {}
+
+        self.motor = Motor(2)
+        self.painel = PainelLeitor(self.motor)
+        self.leitor = self.painel.leitor
+        self.abas = QTabWidget()
+        self.abas.setDocumentMode(True)
+        self.abas.tabBar().setDrawBase(False)
+        self.abas.setMinimumWidth(430)
+        canto = QWidget()
+        cl = QHBoxLayout(canto)
+        cl.setContentsMargins(0, 0, 0, 0)
+        botao('', self.preferencias, cl, 'ajustes', tr('Preferences (Ctrl+,)'), plano=True)
+        botao('', lambda: D.mostrar_ajuda(self), cl, 'ajuda', tr('Keyboard shortcuts (F1)'), plano=True)
+        self.abas.setCornerWidget(canto)
+        self.construir_busca()
+        self.construir_cesta()
+        self.construir_conferencia()
+        self.construir_acervo()
+        self.divisor = QSplitter(Qt.Horizontal)
+        self.divisor.setChildrenCollapsible(False)
+        self.divisor.addWidget(self.abas)
+        self.divisor.addWidget(self.painel)
+        self.divisor.setStretchFactor(0, 0)
+        self.divisor.setStretchFactor(1, 1)
+        central = QWidget()
+        lay = QVBoxLayout(central)
+        lay.setContentsMargins(12, 6, 12, 12)
+        lay.addWidget(self.divisor)
+        self.setCentralWidget(central)
+
+        self.recado = C.Recado(self)
+
+        self.ligar_leitor()
+        self.criar_atalhos()
+        self.carregar_acervo()
+        self.carregar_cesta()
+        self.restaurar_janela()
+        self.assinatura_conferida = None
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.verificar_zotero)
+        self.timer.start(30000)
+        self.verificar_zotero()
+        self.consulta.setFocus()
+
+    # ---------- infrastructure ----------
+    def ligar_leitor(self):
+        p = self.painel
+        p.alternar_lateral.connect(self.alternar_lateral)
+        p.pedir_impressa.connect(self.ir_para_impressa)
+        p.corrigir_daqui.connect(lambda pdf, n: self.proteger(lambda: self.corrigir_daqui(pdf, n)))
+        p.abrir_faixas.connect(self.corrigir_paginas)
+        p.pesquisar_neste.connect(lambda: self.leitor.obra and self.pesquisar_em(self.leitor.obra))
+        p.pedir_sumario.connect(self.ler_sumario)
+        p.selecao.pedido.connect(self.acao_da_selecao)
+        self.leitor.pagina_mudou.connect(lambda _: self.atualizar_impressa())
+        self.leitor.pedido_copia.connect(self.copiar_texto_leitor)
+        self.leitor.pedido_menu.connect(self.menu_leitor)
+        self.leitor.falhou.connect(lambda e: self.recado.mostrar(e))
+        # The menu is rebuilt when opened: the situation may have changed in another program.
+        p.menu_bib.aboutToShow.connect(self.montar_menu_bib)
+
+    def criar_atalhos(self):
+        def atalho(teclas, acao):
+            s = QShortcut(QKeySequence(teclas), self)
+            s.activated.connect(acao)
+        for teclas in ('Ctrl+F', 'Ctrl+L', 'Ctrl+K'):
+            atalho(teclas, self.focar_busca)
+        atalho('F3', lambda: self.andar_passagem(1))
+        atalho('Shift+F3', lambda: self.andar_passagem(-1))
+        atalho('Ctrl+D', self.adicionar_o_que_estiver)
+        atalho('Ctrl+Shift+C', self.copiar_o_que_estiver)
+        for t in ('Ctrl++', 'Ctrl+='):
+            atalho(t, lambda: self.leitor.mudar_zoom(1))
+        atalho('Ctrl+-', lambda: self.leitor.mudar_zoom(-1))
+        atalho('Ctrl+0', lambda: self.leitor.definir_zoom('largura'))
+        atalho('F9', self.alternar_lateral)
+        atalho('F11', lambda: self.setWindowState(self.windowState() ^ Qt.WindowFullScreen))
+        atalho('F1', lambda: D.mostrar_ajuda(self))
+        atalho('Ctrl+,', self.preferencias)
+        for i in range(4):
+            atalho(f'Ctrl+{i+1}', lambda i=i: self.mostrar_aba(i))
+
+    def mostrar_aba(self, i):
+        self.abas.show()
+        self.abas.setCurrentIndex(i)
+
+    def alternar_lateral(self):
+        self.abas.setVisible(not self.abas.isVisible())
+
+    def erro(self, texto):
+        QMessageBox.warning(self, tr('Could not complete the action'), texto)
+
+    def proteger(self, acao):
+        try:
+            return acao()
+        except Exception as e:
+            logging.exception('Window failure')
+            self.erro(str(e) or type(e).__name__)
+
+    def executar(self, funcao, retorno, erro=None, progresso=None):
+        chave = uuid.uuid4().hex
+        tarefa = Tarefa(funcao)
+        self.tarefas[chave] = tarefa
+        tarefa.sinais.resultado.connect(lambda r: None if self.fechando else retorno(r))
+        tarefa.sinais.erro.connect(lambda e: None if self.fechando else (erro or self.erro)(e))
+        if progresso:
+            tarefa.sinais.progresso.connect(progresso)
+        tarefa.sinais.fim.connect(lambda: self.finalizar_tarefa(chave))
+        self.pool.start(tarefa)
+
+    def finalizar_tarefa(self, chave):
+        self.tarefas.pop(chave, None)
+
+    def restaurar_janela(self):
+        tela = self.screen().availableGeometry()
+        self.resize(min(1480, tela.width()-40), min(940, tela.height()-70))
+        geometria = self.config.value('geometria')
+        if geometria:
+            self.restoreGeometry(geometria)
+        # A larger monitor in the saved settings must not leave the window out of reach.
+        maximizada = self.isMaximized()
+        normal = self.normalGeometry() if maximizada else self.geometry()
+        normal.setWidth(min(normal.width(), tela.width()-20))
+        normal.setHeight(min(normal.height(), tela.height()-40))
+        normal.moveLeft(max(tela.left()+10, min(normal.left(), tela.right()-normal.width()-10)))
+        normal.moveTop(max(tela.top()+30, min(normal.top(), tela.bottom()-normal.height()-30)))
+        if maximizada:
+            self.setWindowState(Qt.WindowNoState)
+        self.setGeometry(normal)
+        estado = self.config.value('divisor')
+        self.divisor_escolhido = bool(estado and self.divisor.restoreState(estado))
+        self.divisor.splitterMoved.connect(lambda *_: setattr(self, 'divisor_escolhido', True))
+        self.dividir()
+        if maximizada:
+            self.setWindowState(Qt.WindowMaximized)
+        zoom = self.config.value('zoom', 'largura')
+        self.leitor.definir_zoom(zoom if zoom in ('largura', 'pagina', 'texto') else float(zoom))
+        self.bt_filtros.setChecked(self.config.value('filtros_abertos', False, type=bool))
+        self.largura.setValue(self.config.value('distancia', 40, type=int))
+
+    def dividir(self):
+        """Until the user drags the divider, the column follows the size of the window."""
+        if not self.divisor_escolhido:
+            esquerda = min(560, int(self.width()*.36))
+            self.divisor.setSizes([esquerda, self.width()-esquerda])
+
+    def resizeEvent(self, evento):
+        super().resizeEvent(evento)
+        if hasattr(self, 'divisor_escolhido'):
+            self.dividir()
+
+    def salvar_janela(self):
+        if not self.isFullScreen():
+            self.config.setValue('geometria', self.saveGeometry())
+        if self.divisor_escolhido and self.abas.isVisible():
+            self.config.setValue('divisor', self.divisor.saveState())
+        self.config.setValue('zoom', self.leitor.modo_zoom if self.leitor.modo_zoom != 'livre' else self.leitor.zoom)
+        self.config.setValue('filtros_abertos', self.bt_filtros.isChecked())
+        self.config.setValue('distancia', self.largura.value())
+        self.config.sync()
+
+    def closeEvent(self, evento):
+        """Closes on the first click: finishes the work being saved and drops the rest."""
+        self.gravar_detalhes_cesta()
+        self.proteger(self.salvar_janela)
+        self.fechando = True
+        self.timer.stop()
+        self.hide()
+        self.motor.fechar()
+        self.leitor.trabalho.waitForDone(3000)
+        self.pool.waitForDone(30000)
+        evento.accept()
+
+    # ---------- .bib file ----------
+    def registros(self):
+        """Entries of the .bib file, read again whenever it changes (also in KBibTeX, JabRef or TeXstudio)."""
+        try:
+            st = E.BIB.stat()
+            marca = (str(E.BIB), st.st_mtime_ns, st.st_size)
+        except OSError:
+            marca = None
+        if marca != self.cache_registros[0] or marca is None:
+            self.cache_registros = (marca, E.ler_registros())
+            self.situacoes = {}
+        return self.cache_registros[1]
+
+    def situacao(self, obra):
+        registros = self.registros()
+        chave = obra.get('chave') or obra.get('id')
+        if chave not in self.situacoes:
+            self.situacoes[chave] = E.situacao(obra, registros)
+        return self.situacoes[chave]
+
+    def atualizar_ficha_bib(self):
+        ficha, obra = self.painel.ficha_bib, self.leitor.obra
+        if not obra:
+            ficha.hide()
+            return
+        s = self.situacao(obra)
+        if s['existe'] and not s['incerta']:
+            C.estado(ficha, 'certo')
+            ficha.setText('✓ '+s['chave'])
+            ficha.setToolTip(tr('This work is already in your .bib file under this key.'))
+        elif s['existe']:
+            C.estado(ficha, 'aviso')
+            ficha.setText(tr('Check the edition'))
+            campos = dict(self.registros())[s['chave']]
+            dados = ', '.join(x for x in (tr('edition {n}').format(n=campos['edition']) if campos.get('edition') else '',
+                                          campos.get('date') or campos.get('year') or '') if x)
+            ficha.setToolTip(tr('Recognized in your .bib file as {key} ({details}).\nZotero does not give the year or edition of this PDF: '
+                               'check that it is the same one before citing the page.').format(key=s['chave'], details=dados))
+        else:
+            C.estado(ficha, 'ligada')
+            ficha.setText(tr('+ .bib'))
+            ficha.setToolTip(tr('This work is not in your .bib file yet.'))
+        ficha.show()
+
+    def montar_menu_bib(self):
+        menu = self.painel.menu_bib
+        menu.clear()
+        obra = self.leitor.obra
+        if not obra:
+            return
+        s = self.situacao(obra)
+        if s['existe']:
+            menu.addAction(tr('Copy the key {key}').format(key=s['chave']), lambda: self.copiar_pronto(s['chave'], tr('Key copied: {key}').format(key=s['chave'])))
+        else:
+            menu.addAction(tr('Add to .bib…'), lambda: self.adicionar_obras_ao_bib([obra]))
+        menu.addAction(tr('Copy .bib entry'), lambda: self.copiar_metadados_leitor('bib'))
+        menu.addAction(tr('Copy citation for this page'), lambda: self.copiar_metadados_leitor('tex'))
+        menu.addAction(tr('Copy reference as plain text'), lambda: self.copiar_metadados_leitor('referencia'))
+
+    def adicionar_obras_ao_bib(self, obras):
+        """Asks, saves and offers to undo. Returns True if something was saved."""
+        def agir():
+            if not E.BIB.exists():
+                self.recado.mostrar(tr('Choose your .bib file first.'), tr('Preferences'), self.preferencias, 12000)
+                return False
+            novas = [i for i in E.preparar_adicao(obras) if not i['existe']]
+            if not novas:
+                self.recado.mostrar(tr('It is already in your .bib file.') if len(obras) == 1 else tr('They are all in your .bib file already.'))
+                return False
+            d = D.DialogoBib(self, novas)
+            if not d.exec() or not d.resultado:
+                return False
+            r = d.resultado
+            self.depois_do_bib()
+
+            def desfazer():
+                self.proteger(lambda: E.desfazer_adicao(r))
+                self.depois_do_bib()
+                self.recado.mostrar(tr('Your .bib file is back to what it was.'))
+            self.recado.mostrar(tr('Saved to your .bib file: {keys}').format(keys=', '.join(r['chaves'])), tr('Undo'), desfazer, 12000)
+            return True
+        return bool(self.proteger(agir))
+
+    def depois_do_bib(self):
+        self.registros()
+        self.atualizar_ficha_bib()
+        self.preencher_acervo()
+
+    # ---------- Search tab ----------
+    def construir_busca(self):
+        aba = QWidget()
+        lay = QVBoxLayout(aba)
+        lay.setContentsMargins(0, 10, 4, 4)
+        lay.setSpacing(8)
+        linha = QHBoxLayout()
+        self.consulta = QLineEdit()
+        self.consulta.setObjectName('busca')
+        self.consulta.setPlaceholderText(tr('Topic, words or "exact phrase"'))
+        self.consulta.setClearButtonEnabled(True)
+        self.consulta.setAccessibleName(tr('Search your library'))
+        self.consulta.returnPressed.connect(self.buscar)
+        self.historico = QCompleter(self.config.value('historico', [], type=list) or [], self)
+        self.historico.setCaseSensitivity(Qt.CaseInsensitive)
+        self.historico.setFilterMode(Qt.MatchContains)
+        self.consulta.setCompleter(self.historico)
+        linha.addWidget(self.consulta, 1)
+        self.bt_buscar = botao(tr('Search'), self.buscar, linha, principal=True)
+        self.bt_buscar.setMinimumHeight(36)
+        lay.addLayout(linha)
+
+        opcoes = QHBoxLayout()
+        opcoes.setSpacing(4)
+        self.bt_filtros = botao(tr('Filters'), None, opcoes, 'filtro', tr('Author, year, collection, proximity'), plano=True)
+        self.bt_filtros.setCheckable(True)
+        botao(tr('Synonyms'), self.editar_sinonimos, opcoes, 'livro', tr('Edit the synonym dictionary'), plano=True)
+        opcoes.addStretch(1)
+        lay.addLayout(opcoes)
+
+        self.quadro_filtros = QFrame()
+        self.quadro_filtros.setObjectName('cartao')
+        f = QGridLayout(self.quadro_filtros)
+        f.setContentsMargins(12, 10, 12, 10)
+        f.setHorizontalSpacing(8)
+        self.autor = QLineEdit()
+        self.autor.setPlaceholderText(tr('Any author'))
+        self.autor.setClearButtonEnabled(True)
+        self.autor.returnPressed.connect(self.buscar)
+        self.ano_de, self.ano_ate = QSpinBox(), QSpinBox()
+        for ano, texto in ((self.ano_de, tr('any')), (self.ano_ate, tr('today'))):
+            ano.setRange(0, 2100)
+            ano.setSpecialValueText(texto)
+            ano.setButtonSymbols(QSpinBox.NoButtons)
+            ano.setAlignment(Qt.AlignCenter)
+            ano.setFixedWidth(58)
+        self.colecao = QComboBox()
+        self.colecao.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.largura = QSpinBox()
+        self.largura.setRange(1, 1000)
+        self.largura.setPrefix(tr('within '))
+        self.largura.setSuffix(tr(' words'))
+        self.largura.setValue(40)
+        self.largura.setToolTip(tr('When you search for several words, pages where they appear within this distance come first.'))
+        self.citadas = QCheckBox(tr('Only works cited in my manuscript'))
+        f.addWidget(rotulo(tr('Author'), 'suave'), 0, 0)
+        f.addWidget(self.autor, 0, 1)
+        f.addWidget(rotulo(tr('Collection'), 'suave'), 1, 0)
+        f.addWidget(self.colecao, 1, 1)
+        anos = QHBoxLayout()
+        anos.setSpacing(8)
+        for w in (self.ano_de, rotulo('a', 'suave'), self.ano_ate):
+            anos.addWidget(w)
+        anos.addStretch(1)
+        anos.addWidget(rotulo(tr('Near'), 'suave'))
+        anos.addWidget(self.largura)
+        f.addWidget(rotulo(tr('Year'), 'suave'), 2, 0)
+        f.addLayout(anos, 2, 1)
+        f.addWidget(self.citadas, 3, 0, 1, 2)
+        baixo = QHBoxLayout()
+        self.bt_obras = botao(tr('Choose works…'), self.escolher_obras, baixo)
+        baixo.addStretch(1)
+        self.bt_limpar = botao(tr('Clear filters'), self.limpar_filtros, baixo, plano=True)
+        f.addLayout(baixo, 4, 0, 1, 2)
+        f.setColumnStretch(1, 1)
+        self.quadro_filtros.hide()
+        self.bt_filtros.toggled.connect(self.quadro_filtros.setVisible)
+        lay.addWidget(self.quadro_filtros)
+        # Changing a filter repeats the current search, after a short pause for those who are typing.
+        self.espera_filtro = QTimer(self)
+        self.espera_filtro.setSingleShot(True)
+        self.espera_filtro.setInterval(500)
+        self.espera_filtro.timeout.connect(lambda: self.contexto and self.consulta.text().strip() and self.buscar())
+        for sinal in (self.autor.textChanged, self.ano_de.valueChanged, self.ano_ate.valueChanged,
+                      self.colecao.currentIndexChanged, self.largura.valueChanged, self.citadas.toggled):
+            sinal.connect(self.mudou_filtro)
+
+        self.quadro_fichas = QWidget()
+        self.fichas = C.Fluxo(self.quadro_fichas)
+        self.quadro_fichas.hide()
+        lay.addWidget(self.quadro_fichas)
+
+        self.ocupado = QProgressBar()
+        self.ocupado.setRange(0, 0)
+        self.ocupado.setTextVisible(False)
+        self.ocupado.setStyleSheet('QProgressBar { min-height: 3px; max-height: 3px; }')
+        politica = self.ocupado.sizePolicy()
+        politica.setRetainSizeWhenHidden(True)
+        self.ocupado.setSizePolicy(politica)
+        self.ocupado.hide()
+        lay.addWidget(self.ocupado)
+
+        self.quadro_resultados = QWidget()
+        r = QVBoxLayout(self.quadro_resultados)
+        r.setContentsMargins(0, 0, 0, 0)
+        r.setSpacing(7)
+        linha = QHBoxLayout()
+        linha.setSpacing(4)
+        self.bt_passagens = botao(tr('Passages'), lambda: self.ver_resultados(0), linha)
+        self.bt_livros = botao(tr('Works'), lambda: self.ver_resultados(1), linha, dica=tr('How many pages each work has on the topic'))
+        grupo = QButtonGroup(self)
+        for b in (self.bt_passagens, self.bt_livros):
+            b.setCheckable(True)
+            grupo.addButton(b)
+        self.bt_passagens.setChecked(True)
+        linha.addStretch(1)
+        self.ordem = QComboBox()
+        self.ordem.addItems([tr('Most relevant'), tr('Page order')])
+        self.ordem.setToolTip(tr('Order of the passages'))
+        self.ordem.currentIndexChanged.connect(lambda _: self.mostrar_passagens())
+        linha.addWidget(self.ordem)
+        r.addLayout(linha)
+        self.contagem = rotulo('', 'suave', True)
+        r.addWidget(self.contagem)
+        self.pilha = QStackedWidget()
+        self.lista = C.ListaPassagens()
+        self.lista.setAccessibleName(tr('Passages found'))
+        self.lista.currentItemChanged.connect(lambda atual, _: self.selecionar_passagem(atual))
+        self.lista.itemActivated.connect(lambda _: self.leitor.setFocus())
+        self.lista.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.lista.customContextMenuRequested.connect(lambda p: self.menu_passagem(self.lista, p))
+        self.pilha.addWidget(self.lista)
+        self.livros = QTreeWidget()
+        self.livros.setRootIsDecorated(False)
+        self.livros.setUniformRowHeights(True)
+        self.livros.setHeaderLabels([tr('Work'), tr('Author'), tr('Near'), tr('Pages')])
+        self.livros.headerItem().setToolTip(2, tr('Pages where the words appear together, within the distance set in the filters'))
+        self.livros.headerItem().setToolTip(3, tr('All pages that contain the words'))
+        self.livros.setSortingEnabled(True)
+        cab = self.livros.header()
+        cab.setStretchLastSection(False)
+        cab.setSectionResizeMode(0, QHeaderView.Stretch)
+        for i, w in ((1, 104), (2, 62), (3, 66)):
+            cab.setSectionResizeMode(i, QHeaderView.Interactive)
+            self.livros.setColumnWidth(i, w)
+        self.livros.itemClicked.connect(lambda item, _: self.filtrar_livro(item.data(0, Qt.UserRole)))
+        self.livros.itemActivated.connect(lambda item, _: self.filtrar_livro(item.data(0, Qt.UserRole)))
+        self.pilha.addWidget(self.livros)
+        r.addWidget(self.pilha, 1)
+        acoes = QHBoxLayout()
+        self.bt_copiar = self.botao_copiar(acoes, self.copiar_trecho_busca, True)
+        self.bt_adicionar = botao(tr('+ Basket'), self.adicionar, acoes, dica=tr('Keep it in the basket (Ctrl+D)'))
+        acoes.addStretch(1)
+        r.addLayout(acoes)
+
+        self.inicio = QWidget()
+        i = QVBoxLayout(self.inicio)
+        i.setContentsMargins(10, 26, 10, 10)
+        i.setSpacing(9)
+        self.titulo_inicio = rotulo(tr('What are you looking for?'), 'titulo')
+        i.addWidget(self.titulo_inicio)
+        self.texto_inicio = rotulo(tr('Describe a topic in your own words. The search covers inflections and synonyms and shows the '
+                                      'work and the page.'), 'suave', True)
+        i.addWidget(self.texto_inicio)
+        self.quadro_exemplos = QWidget()
+        self.exemplos = C.Fluxo(self.quadro_exemplos)
+        i.addWidget(self.quadro_exemplos)
+        i.addStretch(1)
+        self.centro = QStackedWidget()
+        self.centro.addWidget(self.inicio)
+        self.centro.addWidget(self.quadro_resultados)
+        lay.addWidget(self.centro, 1)
+        self.mostrar_inicio()
+        self.abas.addTab(aba, tr('Search'))
+
+    def mostrar_inicio(self, titulo=None, texto=None, sugestoes=None):
+        """Screen without results: first steps, or what to try when nothing was found."""
+        if titulo is None and not self.obras:
+            titulo = tr('Welcome')
+            texto = tr('Load your Zotero library to search the full text of its PDFs. It is only read, never changed. '
+                       'Then choose your .bib file in Preferences.')
+            sugestoes = [(tr('Load my Zotero library'), self.atualizar), (tr('Preferences'), self.preferencias)]
+        self.titulo_inicio.setText(titulo or tr('What are you looking for?'))
+        self.texto_inicio.setText(texto or tr('Describe a topic in your own words. The search covers inflections and synonyms and shows the '
+                                              'work and the page. Use quotation marks for an exact phrase.'))
+        self.exemplos.limpar()
+        if sugestoes is None:
+            recentes = (self.config.value('historico', [], type=list) or [])[:6]
+            sugestoes = [(t, lambda t=t: self.pesquisar(t)) for t in
+                         recentes or (tr('sleep and memory'), tr('"working memory"'), tr('burnout teachers'))]
+        for texto_botao, acao in sugestoes:
+            b = botao(texto_botao, acao, plano=True)
+            b.setProperty('plano', None)
+            b.setProperty('ficha', True)
+            self.exemplos.addWidget(b)
+        self.quadro_exemplos.updateGeometry()
+        self.centro.setCurrentIndex(0)
+
+    def botao_copiar(self, layout, copiar, principal=False):
+        b = QToolButton()
+        b.setText(tr('Copy quotation'))
+        b.setToolTip(tr('Copies the passage in quotation marks with its citation, ready for LaTeX.\nThe arrow offers other formats.'))
+        b.setPopupMode(QToolButton.MenuButtonPopup)
+        b.setProperty('principal', principal)
+        menu = QMenu(b)
+        b.setMenu(menu)
+        menu.aboutToShow.connect(lambda: (menu.clear(), self.acoes_copia_texto(menu, copiar), menu.addSeparator(),
+                                          self.menu_cortes(menu)))
+        b.clicked.connect(lambda: copiar('curta'))
+        layout.addWidget(b)
+        return b
+
+    def focar_busca(self):
+        self.mostrar_aba(0)
+        self.consulta.setFocus()
+        self.consulta.selectAll()
+
+    def pesquisar(self, texto):
+        self.mostrar_aba(0)
+        self.consulta.setText(texto)
+        self.buscar()
+
+    def filtros_atuais(self):
+        filtros = {'obras': list(self.obras_escolhidas), 'autor': self.autor.text().strip(), 'ano_de': self.ano_de.value(),
+                   'ano_ate': self.ano_ate.value(), 'colecao': self.colecao.currentData()}
+        if self.citadas.isChecked():
+            citadas = self.obras_citadas()
+            escolhidas = citadas & self.obras_escolhidas if self.obras_escolhidas else citadas
+            filtros['obras'] = list(escolhidas) or [-1]
+        return filtros
+
+    def obras_citadas(self):
+        """Works whose keys appear in the .tex files of the manuscript."""
+        chaves = E.chaves_citadas()
+        return {o['id'] for o in self.obras if o['no_livro'] or self.situacao(o)['chave'] in chaves}
+
+    def quantos_filtros(self):
+        return sum(map(bool, (self.obras_escolhidas, self.autor.text().strip(), self.ano_de.value() or self.ano_ate.value(),
+                              self.colecao.currentData(), self.citadas.isChecked())))
+
+    def mudou_filtro(self, *_):
+        n = self.quantos_filtros()
+        self.bt_filtros.setText(tr('Filters ({n})').format(n=n) if n else tr('Filters'))
+        self.espera_filtro.start()
+
+    def limpar_filtros(self):
+        self.obras_escolhidas = set()
+        self.autor.clear()
+        self.ano_de.setValue(0)
+        self.ano_ate.setValue(0)
+        self.colecao.setCurrentIndex(0)
+        self.citadas.setChecked(False)
+        self.mostrar_escolha()
+        self.mudou_filtro()
+
+    def mostrar_escolha(self):
+        n = len(self.obras_escolhidas)
+        self.bt_obras.setText(tr('Choose works…') if not n else trn('1 work chosen', '{n} works chosen', n))
+        self.montar_fichas()
+
+    def escolher_obras(self):
+        itens = [(o['id'], f"{o['titulo']} — {o['autor'] or tr('no author')} ({o['ano'] or tr('n.d.')})") for o in self.obras]
+        d = D.DialogoObras(self, tr('Search only these works'), itens, self.obras_escolhidas, tr('Use selection'),
+                           tr('With nothing selected, the search covers the whole library.'))
+        if d.exec():
+            self.obras_escolhidas = d.marcadas()
+            self.mostrar_escolha()
+            self.mudou_filtro()
+
+    def pesquisar_em(self, obra):
+        self.obras_escolhidas = {obra['id']}
+        self.mostrar_escolha()
+        self.mudou_filtro()
+        self.focar_busca()
+
+    def buscar(self):
+        texto = self.consulta.text().strip()
+        self.espera_filtro.stop()
+        self.busca_versao += 1
+        versao = self.busca_versao
+        if not texto:
+            self.ocupado.hide()
+            self.contexto = None
+            self.montar_fichas()
+            self.mostrar_inicio()
+            return
+        filtros = self.filtros_atuais()
+        if filtros['ano_de'] and filtros['ano_ate'] and filtros['ano_de'] > filtros['ano_ate']:
+            self.recado.mostrar(tr('The first year is later than the last one. Adjust the filters.'))
+            return
+        # Refused synonyms stay refused while the word is in the search.
+        largura, desligados = self.largura.value(), set(self.desligados)
+        contexto = (texto, desligados, filtros, largura)
+        self.ocupado.show()
+
+        def receber(r):
+            if versao == self.busca_versao:
+                self.ocupado.hide()
+                self.receber_busca(r, contexto)
+
+        def falhar(e):
+            if versao == self.busca_versao:
+                self.ocupado.hide()
+                self.erro(e)
+        self.executar(lambda _: N.buscar(texto, desligados, filtros, largura, banco=self.banco), receber, falhar)
+
+    def guardar_historico(self, texto):
+        h = [texto]+[t for t in (self.config.value('historico', [], type=list) or []) if t.casefold() != texto.casefold()]
+        self.config.setValue('historico', h[:30])
+        self.historico.model().setStringList(h[:30])
+
+    def receber_busca(self, r, contexto=None):
+        self.contexto, self.resultado, self.resultados = contexto, r, C.passagens(r['passagens'])
+        self.livro_filtrado = None
+        self.montar_fichas()
+        if not r['total']:
+            self.lista.preencher([])
+            self.livros.clear()
+            self.explicar_vazio(r)
+            return
+        if contexto:
+            self.guardar_historico(contexto[0])
+        self.livros.setSortingEnabled(False)
+        self.livros.clear()
+        for ordem, livro in enumerate(r['livros']):
+            o = livro['obra']
+            item = LinhaOrdenavel([o['titulo'] or '', (o['autor'] or '').split(';')[0], str(livro['proximas']), str(livro['paginas'])])
+            item.setData(0, Qt.UserRole, o['id'])
+            item.setToolTip(0, f"{o['titulo']} — {o['autor'] or tr('no author')}, {o['ano'] or tr('n.d.')}")
+            for col, valor in ((2, livro['proximas']), (3, livro['paginas'])):
+                item.setData(col, Qt.UserRole+1, valor)
+                item.setTextAlignment(col, Qt.AlignRight | Qt.AlignVCenter)
+            self.livros.addTopLevelItem(item)
+        self.livros.header().setSortIndicator(-1, Qt.AscendingOrder)
+        self.livros.setSortingEnabled(True)
+        n = len(r['livros'])
+        self.bt_livros.setText(tr('Works ({n})').format(n=n))
+        self.ver_resultados(0)
+        self.mostrar_passagens(self.resultados)
+        self.centro.setCurrentIndex(1)
+
+    def explicar_vazio(self, r):
+        texto = tr('No page in your library contains all of these words.')
+        opcoes = []
+        if not r['conceitos']:
+            texto = tr('These are only linking words (of, for, that…). Add a word with content.')
+        elif self.quantos_filtros():
+            texto += tr(' Some filters are on.')
+            opcoes.append((tr('Search without filters'), lambda: (self.limpar_filtros(), self.buscar())))
+        soltas = [c['rotulo'] for c in r['conceitos'] if not c['exata']]
+        if len(r['conceitos']) > 1:
+            opcoes += [(tr('Only {word}').format(word=c['rotulo']), lambda t=c['rotulo']: self.pesquisar(t)) for c in r['conceitos']]
+        elif r['conceitos'] and not soltas:
+            opcoes.append((tr('Search without quotation marks'), lambda: self.pesquisar(self.consulta.text().replace('"', ' ').strip())))
+        self.mostrar_inicio(tr('Nothing found'), texto, opcoes)
+
+    def montar_fichas(self):
+        """Chips for what is in force: filtered work, chosen works and the synonyms of each word."""
+        self.fichas.limpar()
+
+        def ficha(texto, dica, acao=None, menu=None, ligada=True):
+            b = QToolButton()
+            b.setProperty('ficha', True)
+            b.setProperty('estado', 'ligada' if ligada else '')
+            b.setText(texto)
+            b.setToolTip(dica)
+            b.setAccessibleName(texto)
+            if acao:
+                b.clicked.connect(lambda: acao())
+            if menu:
+                b.setPopupMode(QToolButton.InstantPopup)
+                b.setMenu(menu(b))
+            self.fichas.addWidget(b)
+        obras = {o['id']: o for o in getattr(self, 'obras', [])}
+        curto = lambda t: t if len(t) < 42 else t[:40].rstrip()+'…'
+        if self.livro_filtrado:
+            ficha('✕  '+curto(obras.get(self.livro_filtrado, {}).get('titulo') or tr('Work')), tr('Back to all works'),
+                  lambda: self.filtrar_livro(None))
+        elif self.obras_escolhidas:
+            def soltar():
+                self.obras_escolhidas = set()
+                self.mostrar_escolha()
+                self.mudou_filtro()
+            nome = (obras.get(next(iter(self.obras_escolhidas)), {}).get('titulo') if len(self.obras_escolhidas) == 1
+                    else trn('{n} work', '{n} works', len(self.obras_escolhidas)))
+            ficha('✕  '+tr('Only in: {title}').format(title=curto(nome or tr('Work'))), tr('Back to the whole library'), soltar)
+        for c in (self.resultado or {}).get('conceitos', []) if self.contexto else []:
+            if c['opcoes']:
+                ativos = len(c['usados'])-1
+                ficha((trn('{word} + {n} synonym', '{word} + {n} synonyms', ativos, word=c['rotulo']) if ativos
+                       else tr('{word} (no synonyms)').format(word=c['rotulo']))+'  ▾',
+                      tr('Used in the search: {words}').format(words=', '.join(c['usados'])), menu=lambda b, c=c: self.menu_sinonimos(b, c), ligada=bool(ativos))
+        self.quadro_fichas.setVisible(self.fichas.count() > 0)
+        self.quadro_fichas.updateGeometry()
+
+    def menu_sinonimos(self, pai, conceito):
+        """Checkboxes that stay open while choosing; the search runs again when the menu closes."""
+        menu = QMenu(pai)
+        antes = set(self.desligados)
+        termo = conceito['rotulo']
+        caixas = {}
+
+        def caixa(texto, marcada):
+            q = QCheckBox(texto)
+            q.setChecked(marcada)
+            q.setStyleSheet('padding: 3px 14px 3px 8px')
+            a = QWidgetAction(menu)
+            a.setDefaultWidget(q)
+            menu.addAction(a)
+            return q
+        todos = caixa(tr('Use synonyms'), termo not in self.desligados)
+        menu.addSeparator()
+        for t in conceito['opcoes']:
+            caixas[t] = caixa(t, (termo, t) not in self.desligados)
+            caixas[t].setEnabled(todos.isChecked())
+            caixas[t].toggled.connect(lambda sim, t=t: (self.desligados.discard if sim else self.desligados.add)((termo, t)))
+
+        def alternar(sim):
+            (self.desligados.discard if sim else self.desligados.add)(termo)
+            for q in caixas.values():
+                q.setEnabled(sim)
+        todos.toggled.connect(alternar)
+        menu.addSeparator()
+        menu.addAction(tr('Edit dictionary…'), self.editar_sinonimos)
+        menu.aboutToHide.connect(lambda: self.desligados != antes and QTimer.singleShot(0, self.buscar))
+        return menu
+
+    def ver_resultados(self, qual):
+        self.pilha.setCurrentIndex(qual)
+        (self.bt_livros if qual else self.bt_passagens).setChecked(True)
+        self.ordem.setVisible(qual == 0)
+        if qual:
+            self.contagem.setText(tr('Click a work to see only its passages.'))
+        else:
+            self.contar()
+
+    def filtrar_livro(self, oid):
+        self.livro_versao += 1
+        versao, busca = self.livro_versao, self.busca_versao
+        if oid is None or not self.contexto:
+            self.livro_filtrado = None
+            self.montar_fichas()
+            self.ver_resultados(0)
+            self.mostrar_passagens(self.resultados)
+            return
+        texto, desligados, filtros, largura = self.contexto
+        self.ocupado.show()
+
+        def receber(r):
+            if versao == self.livro_versao and busca == self.busca_versao:
+                self.ocupado.hide()
+                self.livro_filtrado, self.total_livro = oid, r['total']
+                self.montar_fichas()
+                self.mostrar_passagens(r['passagens'])
+                self.ver_resultados(0)
+
+        def falhar(e):
+            self.ocupado.hide()
+            self.erro(e)
+        self.executar(lambda _: N.buscar(texto, desligados, dict(filtros, obras=[oid]), largura, banco=self.banco), receber, falhar)
+
+    def mostrar_passagens(self, passagens=None):
+        """Fills the list in the chosen order and opens the first one (or keeps the current one when sorting)."""
+        manter = self.lista.passagem() if passagens is None else None
+        if passagens is not None:
+            self.passagens_atuais = C.passagens(passagens)
+        atuais = getattr(self, 'passagens_atuais', [])
+        if self.ordem.currentIndex() == 1:
+            atuais = sorted(atuais, key=lambda p: ((p['obra']['titulo'] or '').casefold(), p['obra']['id'], p['pdf_pag']))
+        self.lista.preencher(atuais)
+        self.contar()
+        if atuais:
+            linha = next((i for i, p in enumerate(atuais) if p is manter), 0) if manter else 0
+            self.lista.setCurrentRow(linha)
+
+    def contar(self):
+        if not self.resultado:
+            return
+        n = self.lista.count()
+        total, livros = self.resultado['total'], len(self.resultado['livros'])
+        if self.livro_filtrado:
+            texto = trn('{n} page in this work', '{n} pages in this work', self.total_livro)
+            total = self.total_livro
+        else:
+            texto = tr('{pages} in {works}').format(pages=trn('{n} page', '{n} pages', total), works=trn('{n} work', '{n} works', livros))
+        self.contagem.setText(texto+(' · '+tr('the best {n} are listed').format(n=n) if n < total else ''))
+
+    def andar_passagem(self, passo):
+        lista = self.lista_cesta if self.abas.currentIndex() == 1 else self.achados if self.abas.currentIndex() == 2 else self.lista
+        if lista.count():
+            lista.setCurrentRow(max(0, min(lista.count()-1, lista.currentRow()+passo)))
+
+    def selecionar_passagem(self, item):
+        if item:
+            conceitos = (self.resultado or {}).get('conceitos', [])
+            self.abrir_passagem(item.data(Qt.UserRole), {tuple(a) for c in conceitos for a in c['alts']})
+
+    def abrir_passagem(self, p, alvos=()):
+        self.passagem = p
+        self.abrir_no_leitor(p['obra'], p['pdf_pag'], alvos, radicais_do_trecho(p['trecho'], p['obra'].get('idioma')))
+
+    def abrir_no_leitor(self, obra, pagina=1, alvos=(), trecho=()):
+        self.painel.mostrar_obra(obra)
+        self.leitor.abrir(obra, pagina, alvos, trecho)
+        self.atualizar_ficha_bib()
+        if obra['id'] in self.so_imagem:
+            self.recado.mostrar(tr('This PDF is image-only: you can read it, but not search it or copy its text.'))
+
+    # ---------- reader ----------
+    def atualizar_impressa(self):
+        obra = self.leitor.obra
+        if obra:
+            self.painel.mostrar_impressa(self.impressa(obra, self.leitor.pagina))
+
+    def impressa(self, obra, pagina):
+        p = self.passagem
+        if p and p.get('id') and p['obra']['id'] == obra['id'] and p['pdf_pag'] == pagina and p.get('impressa'):
+            return p['impressa']             # number corrected by hand in that basket passage
+        return N.impressa_da_pagina(obra, pagina, self.banco)
+
+    def ir_para_impressa(self, numero):
+        def agir():
+            obra = self.leitor.obra
+            pdf = N.pdf_da_impressa(obra, numero, self.banco) if obra else None
+            if pdf:
+                self.leitor.ir_para(pdf)
+            else:
+                self.atualizar_impressa()
+                self.recado.mostrar(tr('Printed page {n} was not located. Fix the numbering with the pencil next to it.').format(n=numero))
+        self.proteger(agir)
+
+    def corrigir_daqui(self, pdf, numero):
+        obra = self.leitor.obra
+        if not obra or not self.leitor.total_paginas or self.recusar_durante_atualizacao():
+            return
+        N.corrigir_daqui(obra['id'], pdf, numero, self.banco)
+        self.depois_da_numeracao(obra['id'])
+        self.recado.mostrar(tr('Numbering fixed from page {n} of the PDF onwards.').format(n=pdf))
+
+    def corrigir_paginas(self, obra=None):
+        obra = obra or self.leitor.obra
+        if obra and not self.recusar_durante_atualizacao() and D.DialogoFaixas(self, obra).exec():
+            self.depois_da_numeracao(obra['id'])
+            self.recado.mostrar(tr('Page numbers saved.'))
+
+    def depois_da_numeracao(self, oid):
+        """Applies the new numbering to the passages already listed, for immediate copies."""
+        vistas = {id(p): p for p in [*self.resultados, *getattr(self, 'passagens_atuais', []), *self.achados.passagens()]}
+        do_livro = [p for p in vistas.values() if p['obra']['id'] == oid]
+        impressa = N.numeracao(do_livro[0]['obra'], self.banco) if do_livro else None
+        for p in do_livro:
+            p['impressa'] = impressa(p['pdf_pag'])
+        self.lista.viewport().update()
+        self.achados.viewport().update()
+        self.atualizar_impressa()
+
+    def ler_sumario(self, arquivo):
+        self.executar(lambda _: self.motor.sumario(arquivo), lambda itens: self.painel.receber_sumario(arquivo, itens),
+                      erro=lambda _: self.painel.receber_sumario(arquivo, []))
+
+    def passagem_do_leitor(self):
+        """The selection (or the open page) as a passage, with the page the text really came from."""
+        obra = self.leitor.obra
+        if not obra or not self.leitor.total_paginas:
+            return None
+        a, b = self.leitor.paginas_selecionadas() or (self.leitor.pagina, self.leitor.pagina)
+        ia, ib = self.impressa(obra, a), self.impressa(obra, b)
+        impressa = ia if a == b else f'{ia}-{ib}' if ia and ib else ''
+        return {'obra': obra, 'pdf_pag': a, 'impressa': impressa, 'trecho': self.texto_selecionado()}
+
+    def texto_selecionado(self):
+        return self.preparar_texto_copia(self.leitor.texto_bruto_selecionado(), self.leitor.obra)
+
+    def acao_da_selecao(self, qual):
+        if qual == 'cesta':
+            self.adicionar_selecao()
+        elif qual == 'mais':
+            b = self.painel.selecao.botoes['mais']
+            self.menu_leitor(b.mapToGlobal(b.rect().bottomLeft()))
+        else:
+            self.copiar_texto_leitor(qual)
+
+    def menu_leitor(self, ponto):
+        menu = self.criar_menu_leitor()
+        menu.exec(ponto)
+        menu.deleteLater()
+
+    def criar_menu_leitor(self):
+        menu = QMenu(self)
+        tem = self.leitor.tem_selecao()
+        self.acoes_copia_texto(menu, self.copiar_texto_leitor, tem, atalhos=True)
+        a = menu.addAction(tr('Add selection to basket'), self.adicionar_selecao)
+        a.setEnabled(tem)
+        a.setShortcut('Ctrl+D')
+        menu.addSeparator()
+        aberto = bool(self.leitor.total_paginas)
+        for texto, acao in ((tr('Copy citation for this page'), lambda: self.copiar_metadados_leitor('tex')),
+                            (tr('Select the whole page'), self.leitor.selecionar_pagina),
+                            (tr('Search in this document'), lambda: self.pesquisar_em(self.leitor.obra))):
+            menu.addAction(texto, acao).setEnabled(aberto)
+        a = menu.addAction(tr('Search the selected text in the library'), self.pesquisar_selecao)
+        a.setEnabled(tem)
+        menu.addSeparator()
+        self.menu_cortes(menu)
+        return menu
+
+    def pesquisar_selecao(self):
+        palavras = self.texto_selecionado().replace('"', ' ').split()
+        if palavras:
+            texto = ' '.join(palavras[:12])
+            self.limpar_filtros()
+            self.pesquisar(texto if len(palavras) == 1 else f'"{texto}"')
+
+    # ---------- copying ----------
+    def preparar_texto_copia(self, texto, obra):
+        """Joins broken lines and words, checking the spelling in the pages of the work itself."""
+        oid = (obra or {}).get('id')
+        vocabulario = set()
+        for m in T.PARTIDA.finditer(texto):
+            chave = (oid, m[1].casefold(), m[3].casefold())
+            if chave not in self.cache_vocabulario:
+                self.cache_vocabulario[chave] = N.vocabulario_copia(m[0], oid, self.banco) if oid else set()
+            vocabulario.update(self.cache_vocabulario[chave])
+        texto = T.texto_simples(texto, vocabulario)
+        return T.juntar_letra_solta(texto, lambda a, b: N.palavra_inteira(a, b, oid, self.banco)) if oid else texto
+
+    def opcoes_copia(self):
+        return {'aspas': S.get('quotes'), **{chave: self.config.value('copia/'+chave, False, type=bool) for chave in ('corte_inicio', 'corte_fim')}}
+
+    def menu_cortes(self, menu):
+        sub = menu.addMenu(tr(r'Mark omissions with [\ldots]'))
+        for chave, titulo in (('corte_inicio', tr('At the beginning of the quotation')), ('corte_fim', tr('At the end of the quotation'))):
+            acao = sub.addAction(titulo)
+            acao.setCheckable(True)
+            acao.setChecked(self.opcoes_copia()[chave])
+            acao.toggled.connect(lambda sim, k=chave: self.config.setValue('copia/'+k, sim))
+
+    def acoes_copia_texto(self, menu, copiar, habilitada=True, atalhos=False):
+        for formato, titulo, atalho in (('curta', tr('Copy quotation with citation'), 'Ctrl+Shift+C'),
+                                        ('tex', tr('Copy text only (LaTeX)'), 'Ctrl+C'),
+                                        ('bloco', tr('Copy block quotation'), 'Ctrl+Alt+C'),
+                                        ('simples', tr('Copy plain text (no LaTeX)'), 'Ctrl+Alt+Shift+C')):
+            acao = menu.addAction(titulo, lambda f=formato: copiar(f))
+            acao.setEnabled(habilitada)
+            if atalhos:
+                acao.setShortcut(atalho)
+
+    def copiar_pronto(self, texto, aviso, acao='', funcao=None):
+        QApplication.clipboard().setText(texto)
+        self.recado.mostrar(aviso, acao, funcao)
+
+    def copiar_texto(self, texto, formato, passagem):
+        if not texto:
+            self.recado.mostrar(tr('Select some text first.'))
+            return
+        if formato == 'simples':
+            self.copiar_pronto(texto, tr('Text copied, without LaTeX commands.'))
+        elif formato == 'tex':
+            self.copiar_pronto(T.converter(texto, **self.opcoes_copia()), tr('Text copied for LaTeX.'))
+        else:
+            r = E.copiar_passagem(passagem)
+            self.copiar_pronto(T.citar(texto, r['tex'], bloco=formato == 'bloco', **self.opcoes_copia()),
+                               *self.aviso_da_nota(r, passagem, tr('Quotation copied')))
+
+    def aviso_da_nota(self, r, passagem, inicio):
+        """What the author must know before pasting: unknown page, new work or uncertain edition."""
+        pagina = str(passagem.get('impressa') or '')
+        texto = tr('{what}: {key}, p. {page}.').format(what=inicio, key=r['chave'], page=pagina or '?')
+        if not pagina:
+            texto += tr(' The printed page number was not detected; check the page and fix it with the pencil in the reader.')
+        if not r['existe']:
+            obra = passagem['obra']
+            return texto+tr(' The work is not in your .bib file yet.'), tr('Add to .bib'), lambda: self.adicionar_obras_ao_bib([obra])
+        if self.situacao(passagem['obra'])['incerta']:
+            texto += tr(' Check that the PDF is the same edition as in your .bib file.')
+        return texto, '', None
+
+    def copiar_texto_leitor(self, formato):
+        def copiar():
+            p = self.passagem_do_leitor() if self.leitor.tem_selecao() else None
+            self.copiar_texto(p and p['trecho'], formato, p)
+            self.painel.selecao.hide()
+        self.proteger(copiar)
+
+    def copiar_trecho_busca(self, formato):
+        p = self.lista.passagem()
+        if p:
+            self.proteger(lambda: self.copiar_texto(self.preparar_texto_copia(T.sem_chamadas(p['trecho'].strip(' …')), p['obra']), formato, p))
+        else:
+            self.recado.mostrar(tr('Choose a passage first.'))
+
+    def copiar_metadados_leitor(self, formato):
+        def copiar():
+            p = self.passagem_do_leitor()
+            if p:
+                self.copiar_metadados(p, formato)
+        self.proteger(copiar)
+
+    def copiar_metadados(self, p, formato):
+        r = E.copiar_passagem(p)
+        if formato == 'tex':
+            self.copiar_pronto(r['tex'], *self.aviso_da_nota(r, p, tr('Citation copied')))
+        elif formato == 'bib':
+            self.copiar_pronto(r['bib'], (tr('.bib entry copied. The work is already in your .bib file as {key}.') if r['existe']
+                                          else tr('.bib entry copied. Suggested key: {key}.')).format(key=r['chave']))
+        else:
+            self.copiar_pronto(r['referencia'], tr('Reference copied.'))
+
+    def copiar_o_que_estiver(self):
+        if self.leitor.tem_selecao():
+            self.copiar_texto_leitor('curta')
+        elif self.abas.currentIndex() == 1:
+            self.copiar_trecho_cesta('curta')
+        elif self.abas.currentIndex() == 2:
+            self.copiar_achado('curta')
+        else:
+            self.copiar_trecho_busca('curta')
+
+    def menu_passagem(self, lista, ponto):
+        item = lista.itemAt(ponto)
+        if not item:
+            return
+        lista.setCurrentItem(item)
+        p = item.data(Qt.UserRole)
+        menu = QMenu(self)
+        self.acoes_copia_texto(menu, self.copiar_trecho_busca if lista is self.lista else self.copiar_achado)
+        menu.addAction(tr('Copy only the citation'), lambda: self.proteger(lambda: self.copiar_metadados(p, 'tex')))
+        menu.addAction(tr('Copy reference as plain text'), lambda: self.proteger(lambda: self.copiar_metadados(p, 'referencia')))
+        menu.addSeparator()
+        menu.addAction(tr('Add to basket'), lambda: self.guardar(p))
+        menu.addAction(tr('See only this work'), lambda: self.filtrar_livro(p['obra']['id'])).setEnabled(lista is self.lista)
+        menu.exec(lista.viewport().mapToGlobal(ponto))
+        menu.deleteLater()
+
+    # ---------- basket ----------
+    def recusar_durante_atualizacao(self):
+        if self.atualizando:
+            self.recado.mostrar(tr('Wait until the library finishes updating before changing this.'))
+        return self.atualizando
+
+    def guardar(self, p):
+        if not p or not p['trecho'] or self.recusar_durante_atualizacao():
+            return
+
+        def gravar():
+            nova = N.adicionar(p, self.banco)
+            self.carregar_cesta()
+            self.recado.mostrar(tr('Added to the basket.') if nova else tr('This passage was already in the basket.'), tr('See basket'), lambda: self.mostrar_aba(1), 4000)
+        self.proteger(gravar)
+
+    def adicionar(self):
+        p = self.lista.passagem()
+        if p:
+            self.guardar(dict(p, trecho=T.sem_chamadas(p['trecho'].strip(' …'))))
+        else:
+            self.recado.mostrar(tr('Choose a passage first.'))
+
+    def adicionar_selecao(self):
+        self.proteger(lambda: self.guardar(self.passagem_do_leitor() if self.leitor.tem_selecao() else None))
+
+    def adicionar_o_que_estiver(self):
+        if self.leitor.tem_selecao():
+            self.adicionar_selecao()
+        elif self.abas.currentIndex() == 2:
+            self.guardar(self.achados.passagem())
+        elif self.abas.currentIndex() == 0:
+            self.adicionar()
+
+    def construir_cesta(self):
+        aba = QWidget()
+        fora = QVBoxLayout(aba)
+        fora.setContentsMargins(0, 10, 4, 4)
+        self.centro_cesta = QStackedWidget()
+        fora.addWidget(self.centro_cesta)
+        vazio = QWidget()
+        v = QVBoxLayout(vazio)
+        v.setContentsMargins(10, 26, 10, 10)
+        v.addWidget(rotulo(tr('The basket is empty'), 'titulo'))
+        v.addWidget(rotulo(tr('Gather here the passages for the chapter or article you are writing. Use “+ Basket” in the '
+                              'search or select some text in the reader. Then export everything to LaTeX at once.'), 'suave', True))
+        v.addStretch(1)
+        self.centro_cesta.addWidget(vazio)
+        cheia = QWidget()
+        lay = QVBoxLayout(cheia)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(8)
+        topo = QHBoxLayout()
+        self.resumo_cesta = rotulo('', 'suave')
+        topo.addWidget(self.resumo_cesta, 1)
+        botao(tr('Export…'), self.exportar_cesta, topo, principal=True, dica=tr('Quotations, citations, bibliography or Markdown for the whole basket'))
+        lay.addLayout(topo)
+        divisor = QSplitter(Qt.Vertical)
+        divisor.setChildrenCollapsible(False)
+        self.lista_cesta = C.ListaPassagens()
+        self.lista_cesta.setAccessibleName(tr('Passages in the basket'))
+        self.lista_cesta.setDragDropMode(QAbstractItemView.InternalMove)
+        self.lista_cesta.model().rowsMoved.connect(lambda *_: QTimer.singleShot(0, self.gravar_ordem))
+        self.lista_cesta.currentItemChanged.connect(lambda atual, _: self.selecionar_cesta(atual))
+        divisor.addWidget(self.lista_cesta)
+        detalhe = QFrame()
+        detalhe.setObjectName('cartao')
+        f = QFormLayout(detalhe)
+        f.setContentsMargins(12, 10, 12, 10)
+        f.setLabelAlignment(Qt.AlignRight | Qt.AlignTop)
+        self.trecho_cesta = QPlainTextEdit()
+        self.trecho_cesta.setMinimumHeight(56)
+        self.trecho_cesta.setToolTip(tr('You can trim the passage; the original document does not change.'))
+        self.nota_cesta = QPlainTextEdit()
+        self.nota_cesta.setMinimumHeight(40)
+        self.nota_cesta.setPlaceholderText(tr('Your note: where to use it, which argument it supports…'))
+        self.pagina_cesta = QLineEdit()
+        self.pagina_cesta.setMaximumWidth(130)
+        self.pagina_cesta.setPlaceholderText(tr('unknown'))
+        self.pagina_cesta.setToolTip(tr('Applies only to this passage. Accepts roman numerals (xii) and ranges (80-81).'))
+        for texto, campo in ((tr('Passage'), self.trecho_cesta), (tr('Note'), self.nota_cesta), (tr('Page'), self.pagina_cesta)):
+            f.addRow(rotulo(texto, 'suave'), campo)
+        divisor.addWidget(detalhe)
+        divisor.setStretchFactor(0, 3)
+        divisor.setStretchFactor(1, 1)
+        divisor.setSizes([400, 210])
+        lay.addWidget(divisor, 1)
+        acoes = QHBoxLayout()
+        self.botao_copiar(acoes, self.copiar_trecho_cesta)
+        acoes.addStretch(1)
+        botao('', lambda: self.mover_cesta(-1), acoes, 'cima', tr('Move up'), plano=True)
+        botao('', lambda: self.mover_cesta(1), acoes, 'baixo', tr('Move down'), plano=True)
+        self.bt_remover = botao(tr('Remove'), self.remover_cesta, acoes, 'lixo', tr('Remove from the basket (you can undo)'), plano=True)
+        lay.addLayout(acoes)
+        self.centro_cesta.addWidget(cheia)
+        self.abas.addTab(aba, tr('Basket'))
+        self.editando = None
+        self.espera_cesta = QTimer(self)
+        self.espera_cesta.setSingleShot(True)
+        self.espera_cesta.setInterval(500)
+        self.espera_cesta.timeout.connect(self.gravar_detalhes_cesta)
+        for sinal in (self.trecho_cesta.textChanged, self.nota_cesta.textChanged, self.pagina_cesta.textEdited):
+            sinal.connect(lambda *_: self.editando is not None and self.espera_cesta.start())
+
+    def carregar_cesta(self, selecionar=None):
+        self.gravar_detalhes_cesta()
+        atual = selecionar or (self.lista_cesta.passagem() or {}).get('id')
+        itens = N.cesta(self.banco)
+        self.editando = None
+        self.lista_cesta.preencher(itens)
+        n = len(itens)
+        self.abas.setTabText(1, tr('Basket ({n})').format(n=n) if n else tr('Basket'))
+        self.resumo_cesta.setText(trn('{n} passage', '{n} passages', n)+' · '+tr('drag to change the order'))
+        self.centro_cesta.setCurrentIndex(1 if n else 0)
+        linha = next((i for i, p in enumerate(itens) if p['id'] == atual), None)
+        if linha is not None:
+            self.lista_cesta.blockSignals(True)      # reloading must not change the work open in the reader
+            self.lista_cesta.setCurrentRow(linha)
+            self.lista_cesta.blockSignals(False)
+            self.lista_cesta.remedir()
+        self.mostrar_detalhes_cesta()
+
+    def selecionar_cesta(self, item):
+        self.gravar_detalhes_cesta()
+        self.mostrar_detalhes_cesta()
+        if item:
+            self.abrir_passagem(item.data(Qt.UserRole))
+
+    def mostrar_detalhes_cesta(self):
+        p = self.lista_cesta.passagem()
+        self.editando = None
+        for campo, valor in ((self.trecho_cesta, 'trecho'), (self.nota_cesta, 'anotacao')):
+            campo.setPlainText(p[valor] if p else '')
+            campo.setEnabled(bool(p))
+        self.pagina_cesta.setText(p['impressa'] if p else '')
+        self.pagina_cesta.setEnabled(bool(p))
+        self.editando = p and p['id']
+
+    def gravar_detalhes_cesta(self):
+        """Saves only what changed in the text, note or page of the passage being edited."""
+        self.espera_cesta.stop()
+        if self.editando is None:
+            return
+        for i in range(self.lista_cesta.count()):
+            item = self.lista_cesta.item(i)
+            p = item.data(Qt.UserRole)
+            if p['id'] != self.editando:
+                continue
+            valores = {'trecho': self.trecho_cesta.toPlainText().strip(), 'anotacao': self.nota_cesta.toPlainText().strip(),
+                       'impressa': self.pagina_cesta.text().strip()}
+            if not valores['trecho']:
+                del valores['trecho']
+            mudou = {k: v for k, v in valores.items() if v != p[k]}
+            if mudou:
+                def gravar():
+                    for k, v in mudou.items():
+                        N.editar_cesta(p['id'], k, v, self.banco)
+                self.proteger(gravar)
+                p.update(mudou)
+                self.lista_cesta.blockSignals(True)
+                item.setData(Qt.UserRole, p)
+                self.lista_cesta.blockSignals(False)
+                self.lista_cesta.scheduleDelayedItemsLayout()
+                if self.passagem and self.passagem.get('id') == p['id']:
+                    self.passagem = p
+                    self.atualizar_impressa()
+            return
+
+    def gravar_ordem(self):
+        N.ordenar_cesta([p['id'] for p in self.lista_cesta.passagens()], self.banco)
+
+    def mover_cesta(self, passo):
+        self.gravar_detalhes_cesta()
+        ids = [p['id'] for p in self.lista_cesta.passagens()]
+        i = self.lista_cesta.currentRow()
+        if i >= 0 and 0 <= i+passo < len(ids):
+            ids[i], ids[i+passo] = ids[i+passo], ids[i]
+            N.ordenar_cesta(ids, self.banco)
+            self.carregar_cesta()
+
+    def remover_cesta(self):
+        p = self.lista_cesta.passagem()
+        if not p:
+            return
+        self.gravar_detalhes_cesta()
+
+        def remover():
+            linhas = N.remover_cesta([p['id']], self.banco)
+            i = self.lista_cesta.currentRow()
+            restantes = [x['id'] for x in self.lista_cesta.passagens() if x['id'] != p['id']]
+            self.editando = None
+            self.carregar_cesta(restantes[min(i, len(restantes)-1)] if restantes else None)
+
+            def desfazer():
+                N.devolver_cesta(linhas, self.banco)
+                self.carregar_cesta(p['id'])
+            self.recado.mostrar(tr('Passage removed from the basket.'), tr('Undo'), lambda: self.proteger(desfazer))
+        self.proteger(remover)
+
+    def copiar_trecho_cesta(self, formato):
+        self.gravar_detalhes_cesta()
+        p = self.lista_cesta.passagem()
+        if p:
+            self.proteger(lambda: self.copiar_texto(self.preparar_texto_copia(p['trecho'], p['obra']), formato, p))
+        else:
+            self.recado.mostrar(tr('Choose a passage in the basket first.'))
+
+    def exportar_cesta(self):
+        self.gravar_detalhes_cesta()
+
+        def abrir():
+            D.DialogoExportar(self, N.cesta(self.banco)).exec()
+        self.proteger(abrir)
+
+    # ---------- quotation check ----------
+    def construir_conferencia(self):
+        aba = QWidget()
+        lay = QVBoxLayout(aba)
+        lay.setContentsMargins(0, 10, 4, 4)
+        lay.setSpacing(8)
+        self.citacao = QPlainTextEdit()
+        self.citacao.setPlaceholderText(tr('Paste a quotation here to find out which work and page it comes from, and whether it matches '
+                                           'the original.'))
+        self.citacao.setMaximumHeight(96)
+        lay.addWidget(self.citacao)
+        linha = QHBoxLayout()
+        self.bt_conferir = botao(tr('Check'), self.conferir, linha, principal=True)
+        linha.addStretch(1)
+        self.bt_livro = botao(tr('Check every quotation in my manuscript'), self.conferir_livro, linha,
+                              dica=tr('Reads the .tex files of your manuscript and compares each quotation with the PDF of the cited '
+                                      'work. Nothing is changed.'))
+        lay.addLayout(linha)
+        self.estado_conferencia = rotulo('', 'suave', True)
+        lay.addWidget(self.estado_conferencia)
+        self.pilha_conferencia = QStackedWidget()
+        unica = QSplitter(Qt.Vertical)
+        unica.setChildrenCollapsible(False)
+        self.achados = C.ListaPassagens()
+        self.achados.setAccessibleName(tr('Where the quotation was found'))
+        self.achados.currentItemChanged.connect(lambda atual, _: self.selecionar_achado(atual))
+        self.achados.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.achados.customContextMenuRequested.connect(lambda p: self.menu_passagem(self.achados, p))
+        unica.addWidget(self.achados)
+        self.diferencas = QTextBrowser()
+        self.diferencas.setOpenLinks(False)
+        self.diferencas.setMinimumHeight(90)
+        unica.addWidget(self.diferencas)
+        unica.setSizes([300, 170])
+        self.pilha_conferencia.addWidget(unica)
+        self.quadro_livro = QTreeWidget()
+        self.quadro_livro.setRootIsDecorated(False)
+        self.quadro_livro.setHeaderLabels([tr('Status'), tr('Quotation'), tr('Page')])
+        self.quadro_livro.setUniformRowHeights(True)
+        self.quadro_livro.setColumnWidth(0, 116)
+        self.quadro_livro.setColumnWidth(2, 62)
+        self.quadro_livro.header().setStretchLastSection(False)
+        self.quadro_livro.header().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.quadro_livro.currentItemChanged.connect(lambda atual, _: self.selecionar_do_livro(atual))
+        do_livro = QSplitter(Qt.Vertical)
+        do_livro.setChildrenCollapsible(False)
+        do_livro.addWidget(self.quadro_livro)
+        self.detalhe_livro = QTextBrowser()
+        self.detalhe_livro.setOpenLinks(False)
+        self.detalhe_livro.setMinimumHeight(110)
+        do_livro.addWidget(self.detalhe_livro)
+        do_livro.setSizes([330, 190])
+        self.pilha_conferencia.addWidget(do_livro)
+        lay.addWidget(self.pilha_conferencia, 1)
+        acoes = QHBoxLayout()
+        self.botao_copiar(acoes, self.copiar_achado)
+        botao(tr('+ Basket'), lambda: self.guardar(self.achados.passagem()), acoes)
+        acoes.addStretch(1)
+        self.acoes_conferencia = QWidget()
+        acoes.setContentsMargins(0, 0, 0, 0)
+        self.acoes_conferencia.setLayout(acoes)
+        self.acoes_conferencia.setEnabled(False)
+        lay.addWidget(self.acoes_conferencia)
+        self.abas.addTab(aba, tr('Check'))
+
+    def conferir(self):
+        texto = L.limpar_tex(self.citacao.toPlainText()).strip()
+        if len(N.normalizar(texto).split()) < 3:
+            self.recado.mostrar(tr('Paste at least three words of the quotation.'))
+            return
+        self.conferencia_versao += 1
+        versao = self.conferencia_versao
+        self.pilha_conferencia.setCurrentIndex(0)
+        self.acoes_conferencia.show()
+        self.estado_conferencia.setText(tr('Searching the whole library…'))
+        self.bt_conferir.setEnabled(False)
+
+        def receber(r):
+            self.bt_conferir.setEnabled(True)
+            if versao == self.conferencia_versao:
+                self.receber_conferencia(r, texto)
+
+        def falhar(e):
+            self.bt_conferir.setEnabled(True)
+            self.estado_conferencia.setText('')
+            self.erro(e)
+        self.executar(lambda _: N.conferir(texto, self.banco), receber, falhar)
+
+    def receber_conferencia(self, achados, texto):
+        self.texto_conferido = texto
+        self.achados.preencher(achados)
+        self.diferencas.clear()
+        self.acoes_conferencia.setEnabled(bool(achados))
+        if not achados:
+            self.estado_conferencia.setText(tr('This text was not found. It may come from another edition or translation, or from a PDF without '
+                                               'text; this does not prove that the quotation is wrong.'))
+            return
+        exatas = sum(p['exata'] for p in achados)
+        self.estado_conferencia.setText(trn('Identical text in {n} place.', 'Identical text in {n} places.', exatas) if exatas else
+                                        tr('No identical text. These are the closest matches; see the differences below.'))
+        self.achados.setCurrentRow(0)
+
+    def selecionar_achado(self, item):
+        if item:
+            p = item.data(Qt.UserRole)
+            self.diferencas.setHtml(L.diferencas_html(self.texto_conferido, p['trecho']))
+            self.abrir_passagem(p)
+
+    def copiar_achado(self, formato):
+        p = self.achados.passagem()
+        if p:
+            self.proteger(lambda: self.copiar_texto(self.preparar_texto_copia(p['trecho'], p['obra']), formato, p))
+        else:
+            self.recado.mostrar(tr('Check a quotation first.'))
+
+    def conferir_livro(self):
+        if not L.arquivos_tex(E.pasta_do_manuscrito()):
+            self.recado.mostrar(tr('No .tex file found. Choose the folder of your manuscript.'), tr('Preferences'), self.preferencias, 12000)
+            return
+        self.bt_livro.setEnabled(False)
+        self.pilha_conferencia.setCurrentIndex(1)
+        self.acoes_conferencia.hide()
+        self.quadro_livro.clear()
+        self.detalhe_livro.clear()
+        self.estado_conferencia.setText(tr('Reading the manuscript and opening the cited pages…'))
+
+        def receber(r):
+            self.bt_livro.setEnabled(True)
+            self.receber_livro(r)
+
+        def falhar(e):
+            self.bt_livro.setEnabled(True)
+            self.estado_conferencia.setText('')
+            self.erro(e)
+        self.executar(lambda _: L.conferir_livro(self.banco), receber, falhar)
+
+    def receber_livro(self, itens):
+        cores = {'certo': C.CERTO, 'atencao': C.AVISO, 'sem': C.SUAVE}
+        ordem = {'atencao': 0, 'sem': 1, 'certo': 2}
+        for i in sorted(itens, key=lambda i: ordem[i['nivel']]):          # first, what needs attention
+            linha = QTreeWidgetItem([i['rotulo'], i['texto'], i['pagina'] or '–'])
+            linha.setData(0, Qt.UserRole, i)
+            linha.setForeground(0, C.QColor(cores[i['nivel']]))
+            linha.setToolTip(1, f"{i['texto']}\n\n{i['chave']}")
+            self.quadro_livro.addTopLevelItem(linha)
+        n = {k: sum(i['nivel'] == k for i in itens) for k in cores}
+        self.estado_conferencia.setText(tr('{total} direct quotations: {ok} match, {attention} need attention, {unchecked} could not be '
+                                          'checked. Click one to see it in the document.').format(
+                                              total=len(itens), ok=n['certo'], attention=n['atencao'], unchecked=n['sem']))
+
+    def selecionar_do_livro(self, linha):
+        if linha:
+            i = linha.data(0, Qt.UserRole)
+            self.detalhe_livro.setHtml(L.detalhe_html(i))
+            if i.get('passagem'):
+                self.abrir_passagem(i['passagem'])
+
+    # ---------- library ----------
+    def construir_acervo(self):
+        aba = QWidget()
+        lay = QVBoxLayout(aba)
+        lay.setContentsMargins(0, 10, 4, 4)
+        lay.setSpacing(8)
+        self.filtro_acervo = QLineEdit()
+        self.filtro_acervo.setPlaceholderText(tr('Filter by title, author, year or collection'))
+        self.filtro_acervo.setClearButtonEnabled(True)
+        self.filtro_acervo.textChanged.connect(self.filtrar_acervo)
+        lay.addWidget(self.filtro_acervo)
+        self.resumo_acervo = rotulo('', 'suave')
+        lay.addWidget(self.resumo_acervo)
+        self.acervo = QTreeWidget()
+        self.acervo.setAccessibleName(tr('Works in the library'))
+        self.acervo.setRootIsDecorated(False)
+        self.acervo.setUniformRowHeights(True)
+        self.acervo.setHeaderLabels([tr('Title'), tr('Author'), tr('Year'), '.bib'])
+        self.acervo.header().setStretchLastSection(False)
+        self.acervo.header().setSectionResizeMode(0, QHeaderView.Stretch)
+        for i, w in ((1, 116), (2, 46), (3, 62)):
+            self.acervo.setColumnWidth(i, w)
+        self.acervo.itemActivated.connect(lambda item, _: self.abrir_do_acervo())
+        self.acervo.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.acervo.customContextMenuRequested.connect(self.menu_acervo)
+        self.acervo.itemSelectionChanged.connect(self.habilitar_acervo)
+        lay.addWidget(self.acervo, 1)
+        acoes = QHBoxLayout()
+        self.bt_abrir = botao(tr('Open'), self.abrir_do_acervo, acoes, principal=True)
+        self.bt_nele = botao(tr('Search in it'), lambda: self.obra_do_acervo() and self.pesquisar_em(self.obra_do_acervo()), acoes)
+        self.bt_mais = botao(tr('More ▾'), lambda: self.menu_acervo(None), acoes)
+        acoes.addStretch(1)
+        lay.addLayout(acoes)
+        quadro = QFrame()
+        quadro.setObjectName('cartao')
+        z = QVBoxLayout(quadro)
+        z.setContentsMargins(12, 10, 12, 10)
+        linha = QHBoxLayout()
+        self.estado_zotero = rotulo('', quebra=True)
+        linha.addWidget(self.estado_zotero, 1)
+        self.bt_atualiza = botao(tr('Update from Zotero'), self.atualizar, linha)
+        z.addLayout(linha)
+        self.progresso = QProgressBar()
+        self.progresso.hide()
+        z.addWidget(self.progresso)
+        self.bt_retiradas = botao(tr('Works left out of the search…'), self.readmitir, z, plano=True)
+        lay.addWidget(quadro)
+        self.abas.addTab(aba, tr('Library'))
+
+    def carregar_acervo(self):
+        self.obras = N.listar_obras(self.banco)
+        self.obras_escolhidas &= {o['id'] for o in self.obras}
+        self.so_imagem = N.obras_so_imagem(self.banco)
+        with N.conectar(self.banco) as c:
+            self.colecoes = {}
+            for oid, nome in c.execute('SELECT obra_id,nome FROM colecoes'):
+                self.colecoes.setdefault(oid, []).append(nome)
+        atual = self.colecao.currentData()
+        self.colecao.blockSignals(True)
+        self.colecao.clear()
+        self.colecao.addItem(tr('All'), '')
+        for nome in sorted({n for ns in self.colecoes.values() for n in ns}, key=str.casefold):
+            self.colecao.addItem(nome, nome)
+        self.colecao.setCurrentIndex(max(0, self.colecao.findData(atual)))
+        self.colecao.blockSignals(False)
+        self.situacoes = {}
+        self.mostrar_escolha()
+        self.preencher_acervo()
+        if not self.contexto:
+            self.mostrar_inicio()
+
+    def preencher_acervo(self):
+        atual = self.obra_do_acervo()
+        self.acervo.setSortingEnabled(False)
+        self.acervo.clear()
+        for o in self.obras:
+            s = self.situacao(o)
+            marca, ordem = ('', 2) if not s['existe'] else (tr('edition?'), 1) if s['incerta'] else ('✓', 0)
+            item = LinhaOrdenavel([o['titulo'] or tr('Untitled'), (o['autor'] or '').split(';')[0], str(o['ano'] or ''), marca])
+            item.setData(0, Qt.UserRole, o['id'])
+            item.setData(3, Qt.UserRole+1, ordem)
+            item.setToolTip(0, f"{o['titulo']}\n"+tr('{n} pages').format(n=o['n_paginas'] or '?')+
+                            ('\n'+tr('Collections: {names}').format(names=', '.join(self.colecoes[o['id']])) if o['id'] in self.colecoes else ''))
+            if o['id'] in self.so_imagem:
+                item.setText(0, item.text(0)+tr(' (image only)'))
+                item.setToolTip(0, item.toolTip(0)+tr('\nThis PDF is image-only: you can read it, but not search or copy it.'))
+                for coluna in range(3):
+                    item.setForeground(coluna, QColor(C.SUAVE))
+            item.setToolTip(3, tr('In your .bib file as {key}').format(key=s['chave']) if s['existe'] else tr('Not in your .bib file yet'))
+            item.setData(0, Qt.UserRole+2, N.normalizar(' '.join([o['titulo'] or '', o['autor'] or '', str(o['ano'] or ''),
+                                                                  tr('image only') if o['id'] in self.so_imagem else '',
+                                                                  *self.colecoes.get(o['id'], [])])))
+            self.acervo.addTopLevelItem(item)
+            if atual and o['id'] == atual['id']:
+                self.acervo.setCurrentItem(item)
+        self.acervo.setSortingEnabled(True)
+        if self.acervo.header().sortIndicatorSection() > 3 or not getattr(self, 'acervo_ordenado', False):
+            self.acervo.sortByColumn(0, Qt.AscendingOrder)
+            self.acervo_ordenado = True
+        self.filtrar_acervo()
+        self.habilitar_acervo()
+
+    def filtrar_acervo(self, *_):
+        alvos = N.normalizar(self.filtro_acervo.text()).split()
+        n = 0
+        for i in range(self.acervo.topLevelItemCount()):
+            item = self.acervo.topLevelItem(i)
+            mostra = all(a in item.data(0, Qt.UserRole+2) for a in alvos)
+            item.setHidden(not mostra)
+            n += mostra
+        texto = (tr('{n} of {total} works').format(n=n, total=len(self.obras)) if alvos else
+                 trn('{n} work', '{n} works', len(self.obras)))
+        if self.so_imagem and not alvos:
+            texto += ' · '+trn('{n} is image-only and is not searchable', '{n} are image-only and are not searchable', len(self.so_imagem))
+        self.resumo_acervo.setText(texto)
+
+    def obra_do_acervo(self):
+        item = self.acervo.currentItem()
+        oid = item.data(0, Qt.UserRole) if item and not item.isHidden() else None
+        return next((o for o in getattr(self, 'obras', []) if o['id'] == oid), None)
+
+    def habilitar_acervo(self):
+        for b in (self.bt_abrir, self.bt_nele, self.bt_mais):
+            b.setEnabled(bool(self.obra_do_acervo()))
+
+    def abrir_do_acervo(self):
+        o = self.obra_do_acervo()
+        if o:
+            self.passagem = None
+            self.abrir_no_leitor(o)
+            self.leitor.setFocus()
+
+    def menu_acervo(self, ponto):
+        o = self.obra_do_acervo()
+        if not o:
+            return
+        p = {'obra': o, 'pdf_pag': 1, 'impressa': '', 'trecho': ''}
+        menu = QMenu(self)
+        menu.addAction(tr('Open'), self.abrir_do_acervo)
+        menu.addAction(tr('Search in this document'), lambda: self.pesquisar_em(o))
+        menu.addSeparator()
+        if not self.situacao(o)['existe']:
+            menu.addAction(tr('Add to .bib…'), lambda: self.adicionar_obras_ao_bib([o]))
+        menu.addAction(tr('Copy .bib entry'), lambda: self.proteger(lambda: self.copiar_metadados(p, 'bib')))
+        menu.addSeparator()
+        menu.addAction(tr('Printed page numbers…'), lambda: self.corrigir_paginas(o))
+        menu.addAction(tr('Leave out of the search…'), lambda: self.retirar_obra(o))
+        menu.exec(self.acervo.viewport().mapToGlobal(ponto) if ponto else self.bt_mais.mapToGlobal(self.bt_mais.rect().bottomLeft()))
+        menu.deleteLater()
+
+    def retirar_obra(self, o):
+        if self.recusar_durante_atualizacao():
+            return
+        resposta = QMessageBox.question(self, tr('Leave out of the search'), tr('Leave “{title}” out of the search?\n\nThe work stays in Zotero and on your '
+                                          'computer. To bring it back: Library → Works left out of the search.').format(title=o['titulo']),
+                                        QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel)
+        if resposta != QMessageBox.Yes:
+            return
+
+        def agir():
+            A.retirar_da_pesquisa(o, self.banco)
+            if self.leitor.obra and self.leitor.obra['id'] == o['id']:
+                self.leitor.fechar_documento()
+                self.painel.mostrar_obra(None)
+            self.carregar_acervo()
+            self.recado.mostrar(tr('Left out of the search: {title}').format(title=o['titulo'] or ''))
+        self.proteger(agir)
+
+    def readmitir(self):
+        if not self.recusar_durante_atualizacao() and self.proteger(lambda: D.readmitir_obras(self)):
+            self.atualizar()
+
+    # ---------- Zotero ----------
+    def atualizar(self):
+        if self.atualizando:
+            return
+        self.atualizando = True
+        self.bt_atualiza.setEnabled(False)
+        self.progresso.setValue(0)
+        self.progresso.setFormat(tr('Preparing…'))
+        self.progresso.show()
+        self.estado_zotero.setText(tr('Updating. You can keep searching.'))
+
+        def andamento(valor, texto):
+            self.progresso.setValue(valor)
+            self.progresso.setFormat(texto)
+            self.abas.setTabText(3, tr('Library {n}%').format(n=valor))
+
+        def terminar():
+            self.cache_vocabulario.clear()
+            self.atualizando = False
+            self.abas.setTabText(3, tr('Library'))
+            self.bt_atualiza.setEnabled(True)
+            self.progresso.hide()
+            self.assinatura_conferida = None
+            self.verificar_zotero()
+
+        def receber(r):
+            terminar()
+            self.carregar_acervo()
+            texto = tr('Your library is up to date.') if not r['novas'] else trn('{n} new or changed work.', '{n} new or changed works.', r['novas'])
+            if r['erros']:
+                rel = Path(self.banco).parent/'last-update.txt'
+                rel.write_text('\n'.join(r['erros']), encoding='utf-8')
+                self.recado.mostrar(texto+' '+trn('{n} could not be read.', '{n} could not be read.', len(r['erros'])), tr('See which'),
+                                    lambda: QMessageBox.information(self, tr('Works with problems'), '\n'.join(r['erros'][:25])))
+            else:
+                self.recado.mostrar(texto)
+            if r['novas'] and self.contexto and self.consulta.text().strip():
+                self.buscar()
+
+        def falhar(e):
+            terminar()
+            self.erro(e)
+        self.executar(lambda progresso: A.atualizar(progresso, self.banco, cancelado=lambda: self.fechando), receber,
+                      erro=falhar, progresso=andamento)
+
+    def mostrar_zotero(self, texto, mudou=False):
+        self.estado_zotero.setText(texto)
+        self.estado_zotero.setStyleSheet(f'color:{C.AVISO}; font-weight:600' if mudou else '')
+        self.abas.setTabText(3, tr('Library •') if mudou else tr('Library'))
+        self.abas.setTabToolTip(3, texto if mudou else '')
+        if mudou:
+            self.recado.mostrar(texto, tr('Update'), self.atualizar, 12000)
+
+    def verificar_zotero(self):
+        """Compares with Zotero outside the window, and only when its file changed since the last time."""
+        if self.atualizando or self.fechando:
+            return
+        try:
+            if not A.ZOTERO.exists():
+                self.mostrar_zotero(tr('Zotero not found. The search still works with what was already read.'))
+                return
+            agora = A.assinatura()
+            if agora == self.assinatura_conferida:
+                return
+            gravada = N.ler_estado('zotero', self.banco)
+        except Exception:
+            logging.exception('Zotero check')
+            return
+        self.assinatura_conferida = agora
+        if not gravada:
+            self.mostrar_zotero(tr('Update from Zotero to load your library and collections.'), True)
+            return
+
+        def receber(mudou):
+            if self.atualizando:
+                return
+            if mudou:
+                self.mostrar_zotero(tr('Zotero has changed since the last reading.'), True)
+            else:
+                self.mostrar_zotero(tr('Your library is in sync with Zotero.'))
+
+        def falhar(_):
+            self.assinatura_conferida = None         # Zotero is writing right now; tries again in the next cycle
+        self.executar(lambda _: A.zotero_mudou(gravada, self.banco), receber, erro=falhar)
+
+    def editar_sinonimos(self):
+        d = D.DialogoSinonimos(self, (self.resultado or {}).get('sugestoes', []))
+        if d.exec():
+            self.recado.mostrar(tr('Dictionary saved.'))
+            if self.consulta.text().strip():
+                self.buscar()
+
+
+    def preferencias(self):
+        zotero = A.ZOTERO
+        if self.recusar_durante_atualizacao() or not D.DialogoPreferencias(self).exec():
+            return
+        self.cache_registros = (None, [])
+        self.situacoes = {}
+        self.atualizar_ficha_bib()
+        self.preencher_acervo()
+        if A.ZOTERO != zotero:
+            self.assinatura_conferida = None
+            self.verificar_zotero()
+
+
+def main():
+    if '--version' in sys.argv:
+        print('Academic Research', __version__)
+        return 0
+    if '--install-launcher' in sys.argv:
+        print(criar_atalho())
+        return 0
+    S.DATA.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(filename=S.DATA/'academic-research.log', level=logging.ERROR, format='%(asctime)s %(message)s')
+    app = QApplication(['academic-research', *sys.argv[1:]])
+    identidade_aplicativo(app)
+
+    def falha_na_janela(tipo, erro, rastro):
+        logging.error('Interface failure', exc_info=(tipo, erro, rastro))
+        QMessageBox.warning(None, tr('Could not complete the action'), str(erro) or tipo.__name__)
+    sys.excepthook = falha_na_janela
+    try:
+        janela = Janela()
+        janela.show()
+        return app.exec()
+    except Exception as exc:
+        logging.exception('Failed to open')
+        QMessageBox.critical(None, 'Academic Research', tr('The application could not be opened.')+'\n'+str(exc))
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
