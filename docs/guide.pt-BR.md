@@ -5,9 +5,11 @@
 À esquerda ficam cinco abas: **Pesquisar**, **Grifos**, **Cesta**, **Conferir** e **Acervo**. À direita, sempre o documento aberto.
 Arraste a divisória para mudar as larguras; <kbd>F9</kbd> esconde a coluna da esquerda.
 
+O botão de três riscos, acima da coluna da esquerda, abre o menu (<kbd>F10</kbd>): preferências, sinônimos, cópias de segurança, atalhos e este guia.
+
 ## Preferências
 
-O botão com os controles deslizantes, ou <kbd>Ctrl</kbd>+<kbd>,</kbd>.
+**Preferências…** no menu, ou <kbd>Ctrl</kbd>+<kbd>,</kbd>.
 
 <img src="images/pt-BR/preferences.png" width="480" alt="Janela de preferências">
 
@@ -19,6 +21,8 @@ O botão com os controles deslizantes, ou <kbd>Ctrl</kbd>+<kbd>,</kbd>.
 - **Aspas:** <code>``…''</code> funciona em qualquer documento; as outras duas precisam do pacote `csquotes`.
 - **Papel adicional:** para bibliografias que citam alguém além de autor, organizador e tradutor, como um ilustrador. Diga o nome do papel e como ele é escrito
   (`Ilustrado por`; outras formas depois de ponto e vírgula). Ele vira um campo dos [dados da referência](#dados-da-referência), é procurado no PDF e vai para o campo `editor`.
+- **Editor de texto:** o que abre o manuscrito na linha de uma citação. É usado o primeiro encontrado no computador (TeXstudio, Texmaker, Kile, VS Code e outros).
+  Para outro, escreva o comando com `FILE` e `LINE`, como em `meueditor +LINE FILE`.
 - **Idioma da interface:** português ou inglês.
 
 | Comando | Resultado |
@@ -68,7 +72,18 @@ O documento rola de uma página para a outra. O amarelo forte marca as palavras 
 - **Zoom:** <kbd>Ctrl</kbd>+roda, ou o botão da direita. **Ajustar ao texto** corta as margens do papel.
 - **Sumário** aparece quando o PDF tem um.
 
-Alguns PDFs são só imagem: dá para ler, mas não para pesquisar nem selecionar. Na aba **Acervo**, digite `só imagem` no filtro para ver quais são.
+### PDFs digitalizados
+
+Alguns PDFs são só imagem: dá para ler, mas não para pesquisar nem selecionar. **Ler … PDFs digitalizados…**, na aba **Acervo**, reconhece o texto deles com o
+[Tesseract](https://github.com/tesseract-ocr/tesseract), no seu computador e sem internet. Depois eles funcionam como os outros: pesquisa, seleção, grifos e citações.
+
+- Leva alguns segundos por página. Dá para continuar usando o aplicativo, parar quando quiser e continuar outro dia.
+- O PDF não é alterado: o texto fica guardado no acervo do aplicativo.
+- O reconhecimento comete erros, ainda mais em impressões antigas ou apagadas. Confira sempre a citação na página.
+- Cada idioma precisa do seu pacote. Por exemplo, para português e francês: `sudo apt install tesseract-ocr-por tesseract-ocr-fra`.
+  Se faltava o idioma de uma obra, o aplicativo diz qual pacote instalar; depois, clique com o botão direito na obra em **Acervo** e escolha **Reconhecer o texto de novo…**
+
+Para ler uma obra só, use **Mais → Reconhecer o texto…**. Digite `só imagem` no filtro para ver quais ainda estão sem texto.
 
 ## Grifos
 
@@ -182,10 +197,16 @@ parênteses é o de citações em cada um. O botão diz quantas serão comparada
 | **Outra edição** | O texto está certo, mas o PDF não é da edição que está no seu `.bib` |
 | **Texto difere** | Há palavras diferentes, marcadas embaixo da lista |
 | **Não achei** | O texto não está no PDF da obra citada |
+| **Fora do .bib** | A chave não está no seu arquivo `.bib`: erro de digitação ou obra ainda não cadastrada. A chave mais parecida é sugerida |
 | **Sem PDF**, **Traduzida**, **Curta demais** | Não deu para conferir; clique para ver o motivo |
 
-O que pede atenção vem primeiro. Clique numa citação para ver a comparação e abrir a página do PDF; <kbd>F3</kbd> vai para a próxima. Depois de corrigir o texto no seu
-editor, volte ao aplicativo: a lista já está em dia, e as citações que você mudou voltam para **A conferir**.
+O que pede atenção vem primeiro. Clique numa citação para ver a comparação e abrir a página do PDF; <kbd>F3</kbd> vai para a próxima. Para corrigir, dê dois cliques nela ou
+use **Abrir no editor**: o arquivo `.tex` abre naquela linha. Depois volte ao aplicativo: a lista já está em dia, e as citações que você mudou voltam para **A conferir**.
+
+**Relatório…** reúne os resultados à vista: o que corrigir, com o arquivo e a linha, e as obras citadas que não estão no acervo com um PDF. Copie ou salve
+(em Markdown), para imprimir, mandar ao orientador ou riscar da lista conforme resolve.
+
+<img src="images/pt-BR/report.png" width="520" alt="Relatório com as citações a corrigir e onde cada uma está">
 
 Ele entende texto entre aspas, `\enquote` e os ambientes `quote`, `quotation` e `displayquote`, seguidos dos comandos de citação usuais do
 biblatex e do natbib. Citações traduzidas ficam de fora quando a chamada diz `tradução nossa`, a não ser que a nota
@@ -243,8 +264,18 @@ Tudo fica em `~/.local/share/academic-research`:
 | `settings.json` | preferências, com a lista de pastas e arquivos |
 | `bib-backups/` | cópias do `.bib`, feitas antes de cada alteração |
 | `academic-research.log` | erros |
+| `backups/` | cópias de segurança do seu trabalho |
 
-Para fazer uma cópia de segurança, feche o aplicativo e copie essa pasta. Para recomeçar do zero, apague-a: o Zotero, os PDFs e o manuscrito não são afetados.
+### Cópias de segurança
+
+Os grifos, as anotações, a cesta, a numeração corrigida e os dados completados não podem ser lidos de novo nos PDFs. Por isso o aplicativo os copia para um arquivo pequeno
+sempre que algo muda: ficam as 20 últimas cópias e uma de cada mês anterior. Elas estão em **Cópias de segurança…**, no menu.
+
+- **Trazer de volta** acrescenta o que falta. Nada do que você tem agora é retirado ou trocado.
+- **Salvar em outro lugar…** faz um arquivo para guardar em outro disco. **Usar outro arquivo…** o traz de volta, inclusive em outro computador.
+- Se o arquivo do acervo se danificar, o aplicativo o separa ao abrir, começa um novo e traz de volta a última cópia. Depois, clique em **Atualizar** para ler os PDFs outra vez.
+
+Para uma cópia completa, feche o aplicativo e copie a pasta inteira. Para recomeçar do zero, apague-a: o Zotero, os PDFs e o manuscrito não são afetados.
 A variável `ACADEMIC_RESEARCH_HOME` escolhe outra pasta, útil para manter projetos separados.
 
 <kbd>F1</kbd> mostra todos os atalhos.

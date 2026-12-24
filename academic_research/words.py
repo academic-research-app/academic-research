@@ -106,6 +106,8 @@ RE_PALAVRA = re.compile(r"[^\W\d_]+(?:-[^\W\d_]+)*|\d+", re.UNICODE)
 
 
 def sem_acento(s: str) -> str:
+    if s.isascii():
+        return s
     s = unicodedata.normalize("NFKD", s)
     return "".join(c for c in s if not unicodedata.combining(c))
 
@@ -155,6 +157,18 @@ def _posicoes(tokens: list[str], alts, cheio=None) -> list[int]:
             if n == 1 or tuple(tokens[i:i + n]) == a:
                 pos.add(i)
     return sorted(pos)
+
+
+def separar(alts):
+    """The alternatives of a concept, prepared for many pages: single stems, and expressions with their running text."""
+    return {a[0] for a in alts if len(a) == 1}, [(tuple(a), ' '+' '.join(a)+' ') for a in alts if len(a) > 1]
+
+
+def onde_aparecem(tokens, cheio, soltas, compostas):
+    """The same as _posicoes, going through the page only once for all the single stems."""
+    pos = [i for i, t in enumerate(tokens) if t in soltas]
+    presentes = [a for a, frase in compostas if frase in cheio]
+    return sorted({*pos, *_posicoes(tokens, presentes, cheio)}) if presentes else pos
 
 
 def melhor_janela(tokens, pos_por_conceito, largura):

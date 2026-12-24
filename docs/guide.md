@@ -5,9 +5,11 @@
 On the left there are five tabs: **Search**, **Highlights**, **Basket**, **Check** and **Library**. On the right, always the open document.
 Drag the divider to change the widths; <kbd>F9</kbd> hides the left column.
 
+The button with three lines, above the left column, opens the menu (<kbd>F10</kbd>): preferences, synonyms, copies of your work, shortcuts and this guide.
+
 ## Preferences
 
-The button with the sliders, or <kbd>Ctrl</kbd>+<kbd>,</kbd>.
+**Preferences…** in the menu, or <kbd>Ctrl</kbd>+<kbd>,</kbd>.
 
 <img src="images/en/preferences.png" width="480" alt="Preferences window">
 
@@ -19,6 +21,8 @@ The button with the sliders, or <kbd>Ctrl</kbd>+<kbd>,</kbd>.
 - **Quotation marks:** <code>``…''</code> works in any document; the other two need the `csquotes` package.
 - **Additional role:** for bibliographies that name someone besides author, editor and translator, such as an illustrator. Say the name of the role and how it is written
   (`Illustrated by`; other forms after semicolons). It becomes a field of the [reference data](#reference-data), is looked up in the PDF and goes to the `editor` field.
+- **Text editor:** the one that opens the manuscript at the line of a citation. The first one found on your computer is used (TeXstudio, Texmaker, Kile, VS Code and others).
+  For another, write its command with `FILE` and `LINE`, as in `myeditor +LINE FILE`.
 - **Interface language:** English or Portuguese.
 
 | Command | Result |
@@ -68,7 +72,18 @@ The document scrolls from one page to the next. Strong yellow marks the words of
 - **Zoom:** <kbd>Ctrl</kbd>+wheel, or the button on the right. **Fit text** cuts the paper margins.
 - **Contents** appears when the PDF has a table of contents.
 
-Some PDFs are only images: you can read them, but not search or select. In the **Library** tab, type `image only` in the filter to see which.
+### Scanned PDFs
+
+Some PDFs are only images: you can read them, but not search or select. **Read … scanned PDFs…**, in the **Library** tab, recognizes their text with
+[Tesseract](https://github.com/tesseract-ocr/tesseract), on your computer and without the network. Then they work like the others: search, selection, highlights and citations.
+
+- It takes a few seconds for each page. You can keep using the application, stop at any time and continue another day.
+- The PDF is not changed: the text is kept in the library of the application.
+- The recognition makes mistakes, more so in old or faint prints. Always check the quotation against the page.
+- Each language needs its package. For example, for Portuguese and French: `sudo apt install tesseract-ocr-por tesseract-ocr-fra`.
+  If the language of a work was missing, the application says which package to install; then right-click the work in **Library** and choose **Recognize the text again…**
+
+To read only one work, use **More → Recognize the text…**. Type `image only` in the filter to see which ones are still without text.
 
 ## Highlights
 
@@ -182,10 +197,16 @@ parentheses are the quotations in each one. The button says how many will be com
 | **Other edition** | The text is right, but the PDF is not the edition in your `.bib` file |
 | **Text differs** | Some words are different; they are marked below the list |
 | **Not found** | The text is not in the PDF of the cited work |
+| **Not in .bib** | The key is not in your `.bib` file: a typing mistake, or an entry still missing. The most similar key is suggested |
 | **No PDF**, **Translated**, **Too short** | It could not be checked; click to see why |
 
-Those that need attention come first. Click one to see the comparison and open the page of the PDF; <kbd>F3</kbd> goes to the next. After you correct the text in your
-editor, come back to the application: the list is already up to date, and the quotations you changed go back to **To check**.
+Those that need attention come first. Click one to see the comparison and open the page of the PDF; <kbd>F3</kbd> goes to the next. To correct it, double-click it or
+use **Open in the editor**: the `.tex` file opens at that line. Then come back to the application: the list is already up to date, and the quotations you changed go back to **To check**.
+
+**Report…** gathers the results in view: what to correct, with the file and the line, and the cited works that are not in your library with a PDF. Copy it or save it
+(Markdown), to print, to send to your adviser or to tick off as you go.
+
+<img src="images/en/report.png" width="520" alt="Report with the citations to correct and where each one is">
 
 It understands text in quotation marks, `\enquote` and the environments `quote`, `quotation` and `displayquote`, followed by the usual citation commands of
 biblatex and natbib. Translated quotations are skipped when the citation says `our translation`, unless the note
@@ -243,8 +264,18 @@ Everything is in `~/.local/share/academic-research`:
 | `settings.json` | preferences, with the list of folders and files |
 | `bib-backups/` | copies of the `.bib` file, made before each change |
 | `academic-research.log` | errors |
+| `backups/` | copies of your work |
 
-For a backup, close the application and copy this folder. To start again from scratch, delete it: Zotero, the PDFs and the manuscript are not affected.
+### Copies of your work
+
+The highlights, the notes, the basket, the corrected page numbers and the completed data cannot be read again from the PDFs. That is why the application copies them to a small
+file whenever they change: the last 20 copies are kept, and one for each earlier month. They are in **Copies of my work…**, in the menu.
+
+- **Bring back** adds what is missing. Nothing you have now is removed or replaced.
+- **Save a copy elsewhere…** makes a file to keep on another disk. **Use another file…** brings it back, also on another computer.
+- If the library file is ever damaged, the application puts it aside when it opens, starts a new one and brings back the last copy. Then click **Update** to read the PDFs again.
+
+For a complete backup, close the application and copy the whole folder. To start again from scratch, delete it: Zotero, the PDFs and the manuscript are not affected.
 The variable `ACADEMIC_RESEARCH_HOME` selects another folder, which is useful to keep separate projects.
 
 <kbd>F1</kbd> shows all the keyboard shortcuts.

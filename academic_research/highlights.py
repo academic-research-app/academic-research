@@ -87,6 +87,12 @@ def _json(caixas):
     return json.dumps({str(p): [[round(x, 5) for x in c] for c in cs] for p, cs in caixas.items()})
 
 
+def primeira_caixa(caixas):
+    """Where a highlight starts, rounded: tells apart the same words in two places of a page."""
+    caixas = json.loads(caixas or '{}')
+    return [round(x, 2) for x in caixas[min(caixas, key=int)][0]] if caixas else []
+
+
 def _mesmo_lugar(antes, agora):
     """The same words may appear twice in a page."""
     a, b = antes[min(antes, key=int)][0], agora[min(agora)][0]

@@ -3,6 +3,27 @@
 What changed for whoever uses Academic Research, newest first. Version numbers follow [Semantic Versioning](https://semver.org).
 Packages are on the [releases page](https://github.com/academic-research-app/academic-research/releases).
 
+## 1.4.0 – 2026-12-24
+
+### Added
+
+- **Copies of your work:** highlights, notes, basket, page numbers and completed data are copied by themselves whenever they change. If the library file is ever damaged,
+  the application starts a new one and brings them back. A copy can also be saved elsewhere or taken to another computer.
+- **Scanned PDFs:** the text of the pages that are only images can be recognized with Tesseract, on your computer. Then they can be searched, selected, highlighted and cited.
+  The PDF is not changed, and the reading can stop and continue later.
+- **From the check to the text:** the line of a citation, or **Open in the editor**, opens the manuscript in TeXstudio or another editor at the right place.
+- **Report of the check:** what to correct, with the place in the manuscript, and the cited works whose PDF you do not have yet. It can be copied or saved.
+- The check warns when the key of a citation is not in your `.bib` file, and suggests the most similar one. Other names of an entry (`ids`) are understood.
+- A **menu** at the top (<kbd>F10</kbd>) with the preferences, the copies, the guide and an About window.
+
+### Changed
+
+- Searches for very common words and for exact phrases are faster in large libraries, and the window opens sooner.
+
+### Fixed
+
+- The distance between the words was cut off in the filters, and a word between the years was in Portuguese in the English interface.
+
 ## 1.3.0 – 2026-12-24
 
 ### Added

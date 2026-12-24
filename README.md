@@ -93,7 +93,7 @@ The [guide](docs/guide.md) explains each part of the application, and the [chang
 ## Good to know
 
 - Zotero and the PDFs are only read, never changed. The application works on a temporary copy of the Zotero database, so Zotero can stay open.
-- Scanned PDFs without a text layer open in the reader, but cannot be searched. Run OCR on them first, for example with [OCRmyPDF](https://github.com/ocrmypdf/OCRmyPDF).
+- Scanned PDFs need [Tesseract](https://github.com/tesseract-ocr/tesseract) to be searched, and the recognized text may have mistakes: check it against the page.
 - Printed page numbers are detected automatically. When a number is wrong or missing, you fix it once and it applies to the rest of the document.
 - A quotation that is not found is not necessarily wrong: it may come from another edition or translation, or from a PDF with poor text.
 - Your data stays in `~/.local/share/academic-research`.

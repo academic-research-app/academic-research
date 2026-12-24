@@ -151,4 +151,10 @@ dialog('preferences', lambda: D.DialogoPreferencias(w).exec())
 new = [o for o in w.obras if not E.situacao(o, w.registros())['existe']]
 if new:
     dialog('bibliography', lambda: w.adicionar_obras_ao_bib(new[:1]), (1100, 800))
+w.mostrar_aba(3)
+w.mudar_tipo(False)
+w.quadro_livro.setCurrentItem(w.quadro_livro.topLevelItem(0))
+w.conferir_livro()
+wait()
+dialog('report', w.mostrar_relatorio, (780, 620))
 w.close()

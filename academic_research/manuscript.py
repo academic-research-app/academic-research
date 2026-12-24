@@ -256,6 +256,7 @@ class Manuscrito:
             tex = self.textos[arquivo]
             linhas = tex.split('\n')
             for c in citacoes_do_tex(tex, parafrases):
+                c['caminho'] = str(arquivo)
                 c['arquivo'], c['capitulo'] = self.rotulo(arquivo), self.capitulo_em(arquivo, c['pos'])
                 c['traduzida'] = not parafrases and bool(TRADUZIDA.search(linhas[c['linha']-1])) and not c['original']
                 saida.append(c)

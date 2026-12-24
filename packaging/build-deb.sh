@@ -77,7 +77,7 @@ Architecture: all
 Maintainer: Diego Ribeiro de Souza <140985076+DiegoRibeirodeSouza@users.noreply.github.com>
 Installed-Size: $(du -k -s "$root/usr" | cut -f1)
 Depends: python3 (>= 3.11), python3-pyside6.qtcore, python3-pyside6.qtgui, python3-pyside6.qtwidgets, python3-pyside6.qtsvg, python3-snowballstemmer, poppler-utils, libpoppler-glib8t64 | libpoppler-glib8, libcairo2
-Recommends: qt6-wayland
+Recommends: qt6-wayland, tesseract-ocr
 Suggests: zotero, texstudio
 Homepage: https://github.com/academic-research-app/academic-research
 Description: search your PDFs and cite them in LaTeX with the right page

@@ -185,16 +185,23 @@ class Nucleo(unittest.TestCase):
 
     def test_busca_mantem_retrato_quando_escrita_confirma_antes_do_recorte(self):
         inserir(self.banco, 'A frequência antiga permanece.')
-        janela = P.melhor_janela
-        def escrever(*args):
+        def gravar(palavra):
             with N.conectar(self.banco) as c:
-                c.execute("UPDATE paginas SET texto='A frequência nova permanece.'")
-                c.execute('UPDATE paginas_fts SET stems=?', (' '.join(P.radicais('A frequência nova permanece.')),))
-            return janela(*args)
-        with patch.object(P, 'melhor_janela', side_effect=escrever):
-            r = self.buscar('frequência')
-        self.assertIn('antiga', r['passagens'][0]['trecho'])
-        self.assertIn('nova', self.buscar('frequência')['passagens'][0]['trecho'])
+                c.execute('UPDATE paginas SET texto=?', (f'A frequência {palavra} permanece.',))
+                c.execute('UPDATE paginas_fts SET stems=?', (' '.join(P.radicais(f'A frequência {palavra} permanece.')),))
+        # One word is only counted; several are measured by their distance. Each path is interrupted by a writer.
+        for consulta, passo in (('frequência', 'separar'), ('frequência permanece', 'melhor_janela')):
+            with self.subTest(consulta):
+                gravar('antiga')
+                original = getattr(P, passo)
+                def escrever(*args):
+                    gravar('nova')
+                    return original(*args)
+                with patch.object(P, passo, side_effect=escrever) as interrompido:
+                    r = self.buscar(consulta)
+                interrompido.assert_called()
+                self.assertIn('antiga', r['passagens'][0]['trecho'])
+                self.assertIn('nova', self.buscar(consulta)['passagens'][0]['trecho'])
 
     def test_conferencia_sem_acento_independe_do_radical(self):
         inserir(self.banco,'A evolução da educação continua.')

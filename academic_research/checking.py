@@ -96,7 +96,7 @@ def _na_obra(texto_obra, segmentos, banco):
 def _julgar(cit, obras, textos, banco, registros):
     item = {'comparado': cit['original'] or cit['texto']}
     if not obras:
-        return dict(item, nivel='sem', rotulo=tr('No PDF'), explica=tr('This work is not in your library with a PDF, or it was not recognized.'))
+        return dict(item, nivel='sem', sem_pdf=True, rotulo=tr('No PDF'), explica=tr('This work is not in your library with a PDF, or it was not recognized.'))
     if not cit['original'] and cit['traduzida']:
         return dict(item, nivel='sem', rotulo=tr('Translated'), explica=tr('The citation does not include the original text, so there is nothing to compare with the PDF.'))
     segmentos = _segmentos(item['comparado'])
@@ -173,7 +173,7 @@ def _avaliar(cit, obras, contagem, banco):
     obras = [contagem(o) for o in obras]
     obras = [o for o in obras if o.paginas]
     if not obras:
-        return dict(item, nivel='sem', rotulo=tr('No PDF'), explica=tr('This work is not in your library with a PDF, or it was not recognized.'))
+        return dict(item, nivel='sem', sem_pdf=True, rotulo=tr('No PDF'), explica=tr('This work is not in your library with a PDF, or it was not recognized.'))
     # With more than one copy, the one where the cited page exists and has more words in common.
     opcoes = []
     for o in obras:
@@ -215,6 +215,13 @@ def marca_parafrase(cit):
     return json.dumps([cit['chave'], cit['pagina'], N.normalizar(cit['texto'])], ensure_ascii=False)
 
 
+def _sem_entrada(chave, existentes):
+    """A typing mistake in the key: LaTeX would print it in bold, or a question mark, in place of the reference."""
+    parecida = difflib.get_close_matches(chave, existentes, 1, .75)
+    return {'nivel': 'atencao', 'rotulo': tr('Not in .bib'), 'explica': tr('The key {key} is not in your .bib file.').format(key=chave)+(
+        tr(' Did you mean {key}?').format(key=parecida[0]) if parecida else '')}
+
+
 def conferir_citacoes(citacoes, banco=N.BANCO, registros=None, andamento=lambda feitas: None, parar=lambda: False):
     """{identity of the quotation: result}. If `parar` says yes halfway, returns what is ready."""
     N.preparar_conferencia(banco)
@@ -226,9 +233,14 @@ def conferir_citacoes(citacoes, banco=N.BANCO, registros=None, andamento=lambda 
             por_chave.setdefault(chave, []).append(o)
     for cit in citacoes:
         grupos.setdefault(cit['chave'], []).append(cit)
+    principal = {k: k for k, _ in registros}
+    for k, campos in registros:                         # biblatex accepts other names for the same entry
+        principal.update({outro: k for outro in re.split(r'[\s,]+', campos.get('ids') or '') if outro and outro not in principal})
     with N.conectar(banco) as c:
         for chave, grupo in grupos.items():
             lidas, contadas = {}, {}                    # only the works of this key are kept in memory
+            obras = por_chave.get(principal.get(chave, chave), [])
+            desconhecida = _sem_entrada(chave, principal) if registros and not obras and chave not in principal else None
 
             def textos(o):
                 if o['id'] not in lidas:
@@ -242,10 +254,12 @@ def conferir_citacoes(citacoes, banco=N.BANCO, registros=None, andamento=lambda 
             for cit in grupo:
                 if parar():
                     return saida
-                if identidade(cit) not in saida:
+                if desconhecida:
+                    saida[identidade(cit)] = {'comparado': cit['original'] or cit['texto'], **desconhecida}
+                elif identidade(cit) not in saida:
                     # A paraphrase whose note brings the original text can be compared word by word.
-                    saida[identidade(cit)] = (_avaliar(cit, por_chave.get(chave, []), contagem, banco) if cit.get('parafrase') and not cit['original'] else
-                                              _julgar(cit, por_chave.get(chave, []), textos, banco, registros))
+                    saida[identidade(cit)] = (_avaliar(cit, obras, contagem, banco) if cit.get('parafrase') and not cit['original'] else
+                                              _julgar(cit, obras, textos, banco, registros))
                 feitas += 1
                 andamento(feitas)
     return saida
@@ -322,8 +336,10 @@ def parafrase_html(item):
 
 
 def _origem_html(item):
-    onde = [item['chave'], *([item['capitulo']] if item['capitulo'] != item['arquivo'] else []), f"{item['arquivo']}, {tr('line {n}').format(n=item['linha'])}"]
-    return f'<p style="color:{K.SUAVE}">{html.escape(" · ".join(onde))}</p>'
+    onde = [item['chave'], *([item['capitulo']] if item['capitulo'] != item['arquivo'] else [])]
+    linha = f"{item['arquivo']}, {tr('line {n}').format(n=item['linha'])}"
+    return (f'<p style="color:{K.SUAVE}">{html.escape(" · ".join(onde))} · '
+            f'<a href="editor" style="color:{K.DESTAQUE}">{html.escape(linha)}</a></p>')
 
 
 def detalhe_html(item):

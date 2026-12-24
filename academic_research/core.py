@@ -5,6 +5,7 @@ import re
 import sqlite3
 from collections import Counter
 from contextlib import contextmanager
+from functools import lru_cache
 from pathlib import Path
 
 from . import words as P
@@ -58,6 +59,7 @@ def iniciar(banco=BANCO):
         CREATE TABLE IF NOT EXISTS estado(chave TEXT PRIMARY KEY, valor TEXT);
         CREATE TABLE IF NOT EXISTS lidas(marca TEXT PRIMARY KEY, quando TEXT);
         CREATE TABLE IF NOT EXISTS retiradas(chave TEXT PRIMARY KEY, id INTEGER, ficha TEXT);
+        CREATE TABLE IF NOT EXISTS reconhecidas(chave TEXT, pdf_pag INTEGER, tamanho INTEGER, linhas TEXT, PRIMARY KEY(chave,pdf_pag));
         ''')
         from .highlights import TABELA                         # it uses this module
         c.executescript(TABELA)
@@ -72,6 +74,13 @@ def iniciar(banco=BANCO):
             ALTER TABLE cesta_nova RENAME TO cesta;
             COMMIT;
             ''')
+
+
+def proximo_id(c):
+    """Number for a new work. Those present in old baskets, highlights or corrections must not be reused."""
+    return c.execute('SELECT COALESCE(MAX(id),0)+1 FROM (SELECT id FROM obras UNION ALL SELECT id FROM retiradas '
+                     'UNION ALL SELECT obra_id AS id FROM cesta UNION ALL SELECT obra_id AS id FROM faixas '
+                     'UNION ALL SELECT obra_id AS id FROM grifos)').fetchone()[0]
 
 
 def normalizar(s):
@@ -341,11 +350,16 @@ def idiomas_do_acervo(banco=BANCO):
         return [r[0] for r in c.execute('SELECT idioma FROM obras GROUP BY idioma ORDER BY count(*) DESC, idioma')] or [None]
 
 
+@lru_cache(maxsize=50000)
+def _partes(palavra):
+    return tuple(normalizar(palavra).split())
+
+
 def _literais(texto):
     """Normalized words; hyphenated ones count separately, but remember where they came from."""
     palavras, origens = [], []
-    for i, w in enumerate(P.palavras_com_posicao(texto)):
-        for parte in normalizar(w[0]).split():
+    for i, w in enumerate(P.RE_PALAVRA.findall(texto)):
+        for parte in _partes(w):
             palavras.append(parte)
             origens.append(i)
     return palavras, origens
@@ -371,12 +385,27 @@ def buscar(texto, desligados=(), filtros=None, largura=40, limite=300, banco=BAN
         # A consistent snapshot even while another WAL connection is indexing.
         c.execute('BEGIN')
         obras = {o['id']: dict(o) for o in c.execute('SELECT * FROM obras')}
+        procurados = [P.separar(x['alts']) for x in cs]
+
+        def anotar(r, perto, score, inicio=None, fim=None):
+            o = obras[r['obra_id']]
+            livro = resumo.setdefault(o['id'], {'obra': o, 'paginas': 0, 'proximas': 0})
+            livro['paginas'] += 1
+            livro['proximas'] += int(perto)
+            resultados.append({'id': r['id'], 'obra': o, 'pdf_pag': r['pdf_pag'], 'perto': perto, 'score': score, 'inicio': inicio, 'fim': fim})
+        um_so = [f' {radical} ' for radical in procurados[0][0]] if len(cs) == 1 and not tem_exata else ()
         for r in c.execute(sql, args):
-            tokens = r['stems'].split()
             cheio = ' ' + r['stems'] + ' '
+            if um_so and not any(frase in cheio for _, frase in procurados[0][1]):
+                # A single word has no distances to measure: counting is enough, and the place is found only for what will be shown.
+                vezes = sum(map(cheio.replace(' ', '  ').count, um_so))
+                if vezes:
+                    anotar(r, True, 10000+min(200, vezes))
+                continue
+            tokens = r['stems'].split()
             literais, origens = _literais(r['texto']) if tem_exata else ((), ())
             pos, fins = [], {}
-            for conceito in cs:
+            for conceito, (soltas, compostas) in zip(cs, procurados):
                 if conceito['exata']:
                     alvo = tuple(conceito['exata'].split())
                     ps = []
@@ -385,7 +414,7 @@ def buscar(texto, desligados=(), filtros=None, largura=40, limite=300, banco=BAN
                         fins[origens[i]] = max(fins.get(origens[i], 0), origens[i+len(alvo)-1])
                     ps = sorted(set(ps))
                 else:
-                    ps = P._posicoes(tokens, conceito['alts'], cheio)
+                    ps = P.onde_aparecem(tokens, cheio, soltas, compostas)
                 if not ps:
                     break
                 pos.append(ps)
@@ -401,13 +430,7 @@ def buscar(texto, desligados=(), filtros=None, largura=40, limite=300, banco=BAN
                             if len(alt) > 1 and tuple(tokens[i:i+len(alt)]) == alt:
                                 fim = max(fim, i+len(alt)-1)
             perto = fim - inicio <= largura
-            o = obras[r['obra_id']]
-            livro = resumo.setdefault(o['id'], {'obra': o, 'paginas': 0, 'proximas': 0})
-            livro['paginas'] += 1
-            livro['proximas'] += int(perto)
-            score = (10000 if perto else 0) - (fim-inicio)*3 + min(200, sum(len(x) for x in pos))
-            resultados.append({'id': r['id'], 'obra': o, 'pdf_pag': r['pdf_pag'],
-                               'perto': perto, 'score': score, 'inicio': inicio, 'fim': fim})
+            anotar(r, perto, (10000 if perto else 0) - (fim-inicio)*3 + min(200, sum(len(x) for x in pos)), inicio, fim)
         resultados.sort(key=lambda x: -x['score'])
         total = len(resultados)
         # Ranking and counts cover everything; only what will be shown is materialized.
@@ -421,6 +444,8 @@ def buscar(texto, desligados=(), filtros=None, largura=40, limite=300, banco=BAN
             ini, fim = p.pop('inicio'), p.pop('fim')
             # Reuses the stored stems instead of stemming the original again.
             stems = r['stems'].split()
+            if ini is None:
+                ini = fim = next(i for i, t in enumerate(stems) if t in procurados[0][0])
             if len(palavras) == len(stems):
                 t, off, _ = P.trecho(texto, palavras, ini, min(fim, len(palavras)-1))
                 marcado = P.destaca(t, off, palavras, stems, alvos)

@@ -20,7 +20,7 @@ class ConferirLivro(unittest.TestCase):
         self.pasta = Path(self.tmp.name)
         self.banco = banco_teste(self.pasta)
         self.bib = self.pasta/'referencias.bib'
-        self.bib.write_text(BIB_TESTE, encoding='utf-8')
+        self.bib.write_text(BIB_TESTE+'\n@book{sempdf, author = {Outro, Autor}, title = {Obra sem documento}, year = {1950}}\n', encoding='utf-8')
         for i, t in enumerate(('Introdução curta desta obra. O projeto muda, mas a frequência continua a sua', 'longa viagem pelo mundo acadêmico. '
                                'Nada se perde na natureza.', 'O homem livre pensa pouco na norma.'), 1):
             inserir(self.banco, t, pagina=i)
@@ -37,9 +37,22 @@ class ConferirLivro(unittest.TestCase):
             "``O homem livre pensa pouco na norma.''\\footcite[p.~99]{silva2020}\n\n"
             "``O homem sábio pensa pouco na norma.''\\footcite[p.~13]{silva2020}\n\n"
             "``Frase que ninguém jamais escreveu nesta obra inteira.''\\footcite[p.~13]{silva2020}\n\n"
-            "``Uma frase qualquer de outro livro.''\\footcite[p.~13]{desconhecida}\n\n"
+            "``Uma frase qualquer de outro livro.''\\footcite[p.~13]{sempdf}\n\n"
+            "``Uma frase com a chave errada.''\\footcite[p.~13]{desconhecida}\n\n"
             "``A free man thinks'' (Tradução nossa).\\footcite[p.~13]{silva2020}\n"),
-            [('Matches', '13'), ('Different page', '13'), ('Text differs', '13'), ('Not found', None), ('No PDF', None), ('Translated', None)])
+            [('Matches', '13'), ('Different page', '13'), ('Text differs', '13'), ('Not found', None), ('No PDF', None), ('Not in .bib', None), ('Translated', None)])
+
+    def test_chave_errada_e_nome_alternativo(self):
+        self.conferir("``O homem livre pensa pouco''\\footcite[p.~13]{silva2002}\n\nO homem pensa livre na norma, como se vê.\\footcite[p.~13]{silva2002}\n")
+        lido = M.ler(self.pasta)
+        for citacoes in (lido['citacoes'], lido['parafrases']):
+            r, = L.conferir_citacoes(citacoes, self.banco, E.ler_registros(self.bib)).values()
+            self.assertEqual((r['nivel'], r['rotulo']), ('atencao', 'Not in .bib'))
+            self.assertIn('Did you mean silva2020?', r['explica'])
+        self.bib.write_text(BIB_TESTE.replace('{silva2020,', '{silva2020, ids = {silvaantigo, outro},'), encoding='utf-8')
+        self.assertEqual(self.conferir("``O homem livre pensa pouco''\\footcite[p.~13]{outro}"), [('Matches', '13')])
+        self.bib.write_text('', encoding='utf-8')                       # without entries there is nothing to say about the keys
+        self.assertEqual(self.conferir("``O homem livre pensa pouco''\\footcite[p.~13]{outro}"), [('No PDF', None)])
 
     def test_trecho_que_atravessa_paginas_e_cortes(self):
         self.assertEqual(self.conferir("``a frequência continua a sua longa viagem pelo mundo acadêmico''\\footcite[p.~11--12]{silva2020}"), [('Matches', '11-12')])

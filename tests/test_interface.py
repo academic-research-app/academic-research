@@ -407,11 +407,14 @@ class ConferirLivro(ComDialogo):
            "E ``Outra linha para escolher bem''.\\footcite[p.~41]{silva2020}\n\n"
            "\\chapter{Dois}\n``A frequência volta aqui''\\footcite[p.~42]{silva2020} e ``frase de outro livro''\\footcite{souza2021}\n\\chapter{Vazio}\n")
 
+    BIB = BIB_TESTE+'@book{souza2021, author = {Souza, Rui}, title = {Sem documento}, year = {2021}}\n'
+
     def setUp(self):
         super().setUp()
         self.tex = self.pasta/'capitulos/um.tex'
         self.tex.parent.mkdir()
         self.tex.write_text(self.TEX, encoding='utf-8')
+        self.bib.write_text(self.BIB, encoding='utf-8')
         fora = tempfile.TemporaryDirectory()
         self.addCleanup(fora.cleanup)
         self.fora = Path(fora.name)
@@ -442,6 +445,15 @@ class ConferirLivro(ComDialogo):
             self.esperar(w)
         return pergunta.called
 
+    def test_chave_fora_do_bib_pede_atencao_ate_ser_corrigida(self):
+        self.bib.write_text(BIB_TESTE, encoding='utf-8')
+        self.conferir()
+        self.assertEqual(self.linhas(), ['Text differs', 'Not in .bib', 'Matches', 'Matches'])
+        self.bib.write_text(self.BIB, encoding='utf-8')
+        self.w.reler_manuscrito()
+        self.esperar()
+        self.assertEqual(self.linhas(), ['Text differs', 'To check', 'Matches', 'Matches'])
+
     def test_lista_antes_de_conferir_e_depois_primeiro_o_que_precisa_de_atencao(self):
         self.assertTrue(self.w.modo_livro())
         self.assertEqual((self.linhas(), self.w.bt_livro.text()), (['To check']*4, 'Check 4 quotations'))
@@ -458,7 +470,7 @@ class ConferirLivro(ComDialogo):
     def test_so_um_capitulo_ou_uma_obra(self):
         opcoes = lambda c: [(c.itemText(i), bool(c.model().index(i, 0).flags() & Qt.ItemIsEnabled)) for i in range(c.count())]
         self.assertEqual(opcoes(self.w.capitulo), [('All chapters', True), ('Um (2)', True), ('Dois (2)', True), ('Vazio (0)', False)])
-        self.assertEqual(opcoes(self.w.obra_citada), [('All works', True), ('Silva, A frequência (3)', True), ('souza2021 (1)', True)])
+        self.assertEqual(opcoes(self.w.obra_citada), [('All works', True), ('Silva, A frequência (3)', True), ('Souza, Sem documento (1)', True)])
         self.w.obra_citada.setCurrentIndex(2)
         self.assertEqual((self.linhas(1), self.w.bt_livro.text()), (['frase de outro livro'], 'Check 1 quotation'))
         self.w.capitulo.setCurrentIndex(1)            # the work is not cited in that chapter: back to “all”
@@ -641,7 +653,7 @@ class ConferirLivro(ComDialogo):
         self.w.usar_manuscrito(self.w.manuscritos[1])
         self.w.recado.mostrar('x')
         self.esperar()
-        self.assertEqual(self.bib.read_text(), BIB_TESTE)
+        self.assertEqual(self.bib.read_text(), self.BIB)
 
     def test_exportacao_nao_grava_por_cima_de_nenhum_manuscrito(self):
         pasta = self.outro_manuscrito()

@@ -93,7 +93,7 @@ O [guia](docs/guide.pt-BR.md) explica cada parte do aplicativo, e o [registro de
 ## Bom saber
 
 - O Zotero e os PDFs são só lidos, nunca alterados. O aplicativo trabalha numa cópia temporária do banco do Zotero, que pode ficar aberto.
-- PDFs digitalizados sem texto abrem no leitor, mas não entram na pesquisa. Passe um OCR antes, por exemplo com o [OCRmyPDF](https://github.com/ocrmypdf/OCRmyPDF).
+- Para pesquisar em PDFs digitalizados é preciso o [Tesseract](https://github.com/tesseract-ocr/tesseract), e o texto reconhecido pode ter erros: confira na página.
 - O número impresso da página é descoberto sozinho. Quando estiver errado ou faltando, você corrige uma vez e a correção vale para o resto do documento.
 - Uma citação não encontrada não está necessariamente errada: pode ser de outra edição ou tradução, ou de um PDF com texto ruim.
 - Os seus dados ficam em `~/.local/share/academic-research`.

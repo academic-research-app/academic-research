@@ -71,6 +71,7 @@ class Leitor(QAbstractScrollArea):
         self.tamanhos, self.topos = [], [0]
         self.imagens = OrderedDict()            # page -> (requested width, QPixmap)
         self.falhas = {}
+        self.reconhecida = lambda obra, p: None   # text read from the image of a scanned page
         self.textos, self.marcas, self.marcas_trecho = {}, {}, {}
         self.alvos, self.trecho = set(), ()
         self.grifos, self.grifo_atual = {}, None                # page -> [(number, colour, kind, has a note, boxes)]
@@ -207,8 +208,13 @@ class Leitor(QAbstractScrollArea):
     def texto_da_pagina(self, p):
         """Text already read or, for copying, an immediate reading (a few milliseconds)."""
         if p not in self.textos and self.arquivo and 1 <= p <= len(self.tamanhos):
-            self.textos[p] = PDF.montar_texto(*self.motor.texto(self.arquivo, p))
+            self.textos[p] = self._ler_texto(self.obra, self.arquivo, p)
         return self.textos.get(p) or PDF.TextoPagina()
+
+    def _ler_texto(self, obra, arquivo, p):
+        """The text of the PDF or, in a scanned page, the one recognized from the image."""
+        texto = PDF.montar_texto(*self.motor.texto(arquivo, p))
+        return self.reconhecida(obra, p) or texto if len(texto.texto.strip()) < 20 else texto
 
     # ---------- measures ----------
     @property
@@ -388,7 +394,7 @@ class Leitor(QAbstractScrollArea):
         if self.destino and self.destino[0] not in visiveis:
             visiveis.insert(0, self.destino[0])
         fila = visiveis+[visiveis[-1]+1, visiveis[0]-1, visiveis[-1]+2]
-        arq = self.arquivo
+        arq, obra = self.arquivo, self.obra
         for p in fila:
             if len(self.em_curso) >= self.motor.quantos:
                 return
@@ -401,7 +407,7 @@ class Leitor(QAbstractScrollArea):
                 continue
 
             def ler(p=p, larg=larg, quer_imagem=quer_imagem, quer_texto=quer_texto):
-                texto = PDF.montar_texto(*self.motor.texto(arq, p)) if quer_texto else None
+                texto = self._ler_texto(obra, arq, p) if quer_texto else None
                 return ((larg, self.motor.imagem(arq, p, larg)) if quer_imagem else None), texto
             self._lancar(('pagina', p), ler)
 

@@ -20,8 +20,9 @@ CITATIONS = (r'\autocite[PAGE]{KEY}', r'\parencite[PAGE]{KEY}', r'\footcite[PAGE
 # folders and files: PDFs outside Zotero, one path per line. use_zotero: 'yes', 'no' or, until the user chooses, ''.
 # contributor: name of one more role in the reference data (Illustrator…); contributor_as: how it is written in the .bib file (Illustrated by),
 # and after semicolons other ways it may be printed in the document.
+# editor: command of the text editor, with FILE and LINE. Empty means the first known one found on this computer.
 DEFAULTS = {'language': '', 'use_zotero': '', 'zotero': '', 'folders': '', 'files': '', 'bib': '', 'manuscript': '', 'citation': CITATIONS[0], 'quotes': 'tex',
-            'contributor': '', 'contributor_as': ''}
+            'contributor': '', 'contributor_as': '', 'editor': ''}
 
 
 def load():

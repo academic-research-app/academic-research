@@ -4,7 +4,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFontDatabase
 from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLineEdit, QListWidget,
-    QListWidgetItem, QMessageBox, QCheckBox, QPlainTextEdit, QTabWidget, QVBoxLayout)
+    QListWidgetItem, QMessageBox, QCheckBox, QPlainTextEdit, QTabWidget, QTextBrowser, QVBoxLayout)
 
 from . import bibtex as B
 from . import indexer as A
@@ -14,6 +14,7 @@ from . import widgets as C
 from . import export as E
 from . import core as N
 from . import folders as G
+from . import editor as V
 from . import zotero as O
 from . import words as P
 from .i18n import LANGUAGES, tr, trn
@@ -86,19 +87,48 @@ class DialogoExportar(Dialogo):
 
     def salvar(self):
         texto, _, extensao, base = self.atual()
-        pasta = Path(self.janela.config.value('pasta_exportacao') or Path.home())
-        if not pasta.exists():
-            pasta = Path.home()
-        nome, _ = QFileDialog.getSaveFileName(self, tr('Save export'), str(pasta/f'{base}.{extensao}'), tr('File')+f' (*.{extensao})')
-        if not nome:
-            return
-        caminho = gravar_exportacao(nome, texto, [x for m in self.janela.manuscritos for x in (m['pasta'], m['bib'])])
-        self.janela.config.setValue('pasta_exportacao', str(caminho.parent))
-        self.janela.recado.mostrar(tr('File saved: {path}').format(path=caminho))
+        salvar_texto(self, texto, f'{base}.{extensao}')
 
     def gravar_bib(self):
         if self.janela.adicionar_obras_ao_bib([i['obra'] for i in self.itens]):
             self.preparar()
+
+
+class DialogoRelatorio(Dialogo):
+    """The result of the check, to keep, print or send."""
+    def __init__(self, janela, texto):
+        super().__init__(janela, tr('Report of the check'), 780, 620)
+        self.texto = texto
+        self.vista = QTextBrowser()
+        self.vista.setOpenLinks(False)
+        self.vista.setMarkdown(texto)
+        self.vista.setAccessibleName(tr('Report of the check'))
+        self.lay.addWidget(self.vista, 1)
+        linha = self.rodape(tr('Save to file…'), self.salvar, tr('Close'))
+        self.bt_copiar = C.botao(tr('Copy'), self.copiar)
+        self.bt_copiar.setAutoDefault(False)
+        linha.insertWidget(0, self.bt_copiar)
+
+    def copiar(self):
+        QApplication.clipboard().setText(self.texto)
+        self.bt_copiar.setText(tr('Copied ✓'))
+
+    def salvar(self):
+        if salvar_texto(self, self.texto, tr('check-report')+'.md'):
+            self.accept()
+
+
+def salvar_texto(dialogo, texto, sugestao):
+    """Asks for the name and saves, in the folder of the last export. Returns the path, or None."""
+    janela, extensao = dialogo.janela, sugestao.rsplit('.', 1)[1]
+    pasta = Path(janela.config.value('pasta_exportacao') or Path.home())
+    nome, _ = QFileDialog.getSaveFileName(dialogo, tr('Save export'), str((pasta if pasta.exists() else Path.home())/sugestao), tr('File')+f' (*.{extensao})')
+    if not nome:
+        return None
+    caminho = gravar_exportacao(nome, texto, [x for m in janela.manuscritos for x in (m['pasta'], m['bib'])])
+    janela.config.setValue('pasta_exportacao', str(caminho.parent))
+    janela.recado.mostrar(tr('File saved: {path}').format(path=caminho))
+    return caminho
 
 
 def gravar_exportacao(nome, texto, manuscritos=()):
@@ -258,7 +288,7 @@ ATALHOS = (
     ('Ctrl+C', tr('Copy the selection for LaTeX (in the reader)')), ('Ctrl+Shift+C', tr('Copy quotation: text + citation')),
     ('Ctrl+Alt+C', tr('Copy block quotation (in the reader)')), ('Ctrl+Alt+Shift+C', tr('Copy plain text (in the reader)')),
     ('Ctrl+D', tr('Add to basket')), ('Ctrl+H', tr('Highlight the selection with the last colour')), (tr('Ctrl+wheel, Ctrl++, Ctrl+−'), tr('Zoom')), ('Ctrl+0', tr('Fit width')),
-    (tr('← →,  PageUp/PageDown, Space'), tr('Move through the document')), ('F9', tr('Show or hide the left column')),
+    (tr('← →,  PageUp/PageDown, Space'), tr('Move through the document')), ('F9', tr('Show or hide the left column')), ('F10', tr('Open the menu')),
     ('F11', tr('Full screen')), ('Ctrl+1 … Ctrl+5', tr('Search, Highlights, Basket, Check, Library')))
 
 
@@ -390,6 +420,12 @@ class DialogoPreferencias(Dialogo):
                                 'to editor and editortype. After a semicolon you can write other forms used on title pages.'))
             linha.addWidget(campo, 1)
         grade.addRow(tr('Additional role'), linha)
+        self.editor = QLineEdit(S.values['editor'])
+        achado = V.encontrado()
+        self.editor.setPlaceholderText(tr('Found on this computer: {name}').format(name=achado[0]) if achado else tr('None was found: write its command'))
+        self.editor.setClearButtonEnabled(True)
+        self.editor.setToolTip(tr('Opens the manuscript at the line of a citation. In another editor, write its command with FILE and LINE, as in: myeditor +LINE FILE'))
+        grade.addRow(tr('Text editor'), self.editor)
         self.idioma = QComboBox()
         self.idioma.addItem(tr('Same as the system'), '')
         for codigo, nome in LANGUAGES.items():
@@ -443,10 +479,11 @@ class DialogoPreferencias(Dialogo):
                 raise ValueError(tr('Folder not found: {path}').format(path=pasta))
         if zotero and not (Path(zotero).expanduser()/'zotero.sqlite').exists():
             raise ValueError(tr('There is no zotero.sqlite in this folder: {path}').format(path=zotero))
+        editor = V.validar(self.editor.text())
         idioma = self.idioma.currentData()
         mudou = idioma != S.values['language']
         S.save(language=idioma, bib=bib, manuscript=manuscrito, zotero=zotero, citation=modelo, quotes=self.aspas.currentData(),
-               contributor=self.papel.text().strip(), contributor_as=self.papel_escrito.text().strip())
+               contributor=self.papel.text().strip(), contributor_as=self.papel_escrito.text().strip(), editor=editor)
         if E.das_preferencias() != (E.PASTA, E.BIB):
             E.usar(*E.das_preferencias())
         A.ZOTERO, P.ZOTERO_STORAGE = S.zotero_folder()/'zotero.sqlite', S.zotero_folder()/'storage'

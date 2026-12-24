@@ -16,6 +16,7 @@ from . import zotero as O
 from . import words as P
 from . import pdf_text as PDF
 from . import page_numbers as Q
+from . import recognition as R
 from . import tex as T
 from . import core as N
 from . import export as E
@@ -243,8 +244,12 @@ def textos_das_paginas(arquivo):
     return brutos
 
 
-def extrair(arquivo):
+def extrair(arquivo, reconhecidas=None):
+    """`reconhecidas`: {page: text} read from the images, used only where the PDF itself has no text."""
     brutos = textos_das_paginas(arquivo)
+    for n, texto in (reconhecidas or {}).items():
+        if n <= len(brutos) and len(brutos[n-1].strip()) < R.POUCO:
+            brutos[n-1] = texto
     paginas, conf = numero_impresso(brutos)
     textos = juntar_letras_soltas([P.prepara_texto_pagina(b) for b in sem_cabecalhos(brutos, paginas)])
     idioma = P.detectar_idioma(textos)
@@ -253,6 +258,31 @@ def extrair(arquivo):
         if texto:
             linhas.append((i, paginas[i], texto, ' '.join(P.radicais(texto, idioma))))
     return len(brutos), conf, linhas, idioma
+
+
+def gravar_paginas(c, oid, linhas):
+    c.execute('DELETE FROM paginas_norm WHERE rowid IN (SELECT id FROM paginas WHERE obra_id=?)', (oid,))
+    c.execute('DELETE FROM paginas_fts WHERE rowid IN (SELECT id FROM paginas WHERE obra_id=?)', (oid,))
+    c.execute('DELETE FROM paginas WHERE obra_id=?', (oid,))
+    for pdf, imp, texto, stems in linhas:
+        cur = c.execute('INSERT INTO paginas(obra_id,pdf_pag,impressa,texto) VALUES(?,?,?,?)', (oid,pdf,imp,texto))
+        c.execute('INSERT INTO paginas_fts(rowid,stems) VALUES(?,?)', (cur.lastrowid, stems))
+        c.execute('INSERT INTO paginas_norm(rowid,texto) VALUES(?,?)', (cur.lastrowid, N.normalizar(texto)))
+
+
+def reler(oid, banco=N.BANCO):
+    """Takes to the search what was recognized in a scanned work."""
+    with N.conectar(banco) as c:
+        obra = c.execute('SELECT * FROM obras WHERE id=?', (oid,)).fetchone()
+        lidas = R.textos(c, obra['chave'], obra['tamanho']) if obra else None
+        if not lidas:
+            return
+        np, conf, linhas, idioma = extrair(obra['arquivo'], lidas)
+        with c:
+            c.execute('UPDATE obras SET n_paginas=?,confianca_pag=?,idioma=? WHERE id=?', (np, conf, idioma, oid))
+            gravar_paginas(c, oid, linhas)
+            if conf < .4:
+                Q.completar(c, oid)
 
 
 def apagar_obra(c, oid):
@@ -362,7 +392,7 @@ def _atualizar(progresso, banco, z, com_zotero, cancelado):
                 fp = c.execute('SELECT * FROM arquivos WHERE obra_id=?', (velho['id'],)).fetchone() if velho else None
                 mudou = not velho or (velho['arquivo'] != str(arquivo) and not da_pasta) or velho['tamanho'] != st.st_size or (fp and fp['mtime'] != st.st_mtime_ns)
                 if mudou:
-                    np, conf, linhas, idioma = extrair(arquivo)
+                    np, conf, linhas, idioma = extrair(arquivo, R.textos(c, chave, st.st_size))
                 if not da_pasta:
                     m = do_zotero[chave]
                     dados = {k: v for k, v in m.items() if k in colunas}
@@ -389,22 +419,12 @@ def _atualizar(progresso, banco, z, com_zotero, cancelado):
                         oid = velho['id']
                         c.execute('UPDATE obras SET '+','.join(k+'=?' for k in dados)+' WHERE id=?', [*dados.values(), oid])
                     else:
-                        # Identifiers present in old baskets or corrections must not be reused.
-                        proximo = c.execute('SELECT COALESCE(MAX(id),0)+1 FROM (SELECT id FROM obras UNION ALL SELECT id FROM retiradas '
-                                            'UNION ALL SELECT obra_id AS id FROM cesta UNION ALL SELECT obra_id AS id FROM faixas '
-                                            'UNION ALL SELECT obra_id AS id FROM grifos)').fetchone()[0]
-                        dados['id'] = antiga['id'] if antiga else proximo       # a work that comes back finds its basket and page numbers
+                        dados['id'] = antiga['id'] if antiga else N.proximo_id(c)       # a work that comes back finds its basket and page numbers
                         c.execute('DELETE FROM retiradas WHERE chave=?', (chave,))
                         cur = c.execute('INSERT INTO obras('+','.join(dados)+') VALUES('+','.join('?' for _ in dados)+')', list(dados.values()))
                         oid = cur.lastrowid
                     if mudou:
-                        c.execute('DELETE FROM paginas_norm WHERE rowid IN (SELECT id FROM paginas WHERE obra_id=?)', (oid,))
-                        c.execute('DELETE FROM paginas_fts WHERE rowid IN (SELECT id FROM paginas WHERE obra_id=?)', (oid,))
-                        c.execute('DELETE FROM paginas WHERE obra_id=?', (oid,))
-                        for pdf, imp, texto, stems in linhas:
-                            cur = c.execute('INSERT INTO paginas(obra_id,pdf_pag,impressa,texto) VALUES(?,?,?,?)', (oid,pdf,imp,texto))
-                            c.execute('INSERT INTO paginas_fts(rowid,stems) VALUES(?,?)', (cur.lastrowid, stems))
-                            c.execute('INSERT INTO paginas_norm(rowid,texto) VALUES(?,?)', (cur.lastrowid, N.normalizar(texto)))
+                        gravar_paginas(c, oid, linhas)
                         novas += 1
                     else:
                         mantidas += 1
