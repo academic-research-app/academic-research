@@ -1,4 +1,5 @@
 """Flows of the window, the way the user goes through them."""
+import gc
 import tempfile
 import threading
 import time
@@ -7,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from PySide6.QtCore import QTimer, Qt
-from PySide6.QtGui import QColor, QPalette
+from PySide6.QtGui import QColor, QPalette, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import QMessageBox
 
 from academic_research import checking as L
@@ -455,7 +456,7 @@ class ConferirLivro(ComDialogo):
         self.assertRegex(self.colado(), r'^"Outra linha para selecionar.*"\\footcite\[p\.~41\]\{silva2020\}$')
 
     def test_so_um_capitulo_ou_uma_obra(self):
-        opcoes = lambda c: [(c.itemText(i), c.model().item(i).isEnabled()) for i in range(c.count())]
+        opcoes = lambda c: [(c.itemText(i), bool(c.model().index(i, 0).flags() & Qt.ItemIsEnabled)) for i in range(c.count())]
         self.assertEqual(opcoes(self.w.capitulo), [('All chapters', True), ('Um (2)', True), ('Dois (2)', True), ('Vazio (0)', False)])
         self.assertEqual(opcoes(self.w.obra_citada), [('All works', True), ('Silva, A frequência (3)', True), ('souza2021 (1)', True)])
         self.w.obra_citada.setCurrentIndex(2)
@@ -467,6 +468,16 @@ class ConferirLivro(ComDialogo):
         self.w.capitulo.setCurrentIndex(0)            # the rest is still to check, and the result of the chapter is kept
         self.assertEqual(self.linhas(), ['Text differs', 'To check', 'To check', 'Matches'])
         self.assertEqual(self.w.estado_livro.text(), '1 needs attention, 1 matches, 2 not checked yet.')
+
+    def test_filtros_refeitos_nao_fecham_o_programa(self):
+        """Before PySide6 6.10 (Debian 13), a list item that reached Python was later taken for an event: segmentation fault."""
+        with patch.object(QStandardItemModel, 'item', side_effect=AssertionError('the item reached Python')):
+            for largura in range(1200, 1260):
+                self.w.mostrar_manuscrito()
+                self.w.resize(largura, 720)
+                self.app.processEvents()
+        self.assertEqual([o for o in gc.get_objects() if type(o) is QStandardItem], [])
+        self.assertEqual((self.w.capitulo.count(), self.w.obra_citada.count()), (4, 3))
 
     def test_volta_do_editor_mostra_o_que_mudou(self):
         self.conferir()

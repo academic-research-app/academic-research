@@ -225,7 +225,10 @@ class Escolha(QComboBox):
         self.clear()
         for texto, valor, pode in itens:
             self.addItem(texto, valor)
-            self.model().item(self.count()-1).setEnabled(pode)
+            if not pode:
+                # Qt keeps the flags of an item in this role. Do not use self.model().item() here: before PySide6 6.10, an
+                # item that reached Python could later be taken for an event, and the program was closed (PYSIDE-3143).
+                self.setItemData(self.count()-1, 0, Qt.UserRole-1)
         i = self.findData(atual)
         self.setCurrentIndex(i if i > 0 and itens[i][2] else 0)
         self.blockSignals(False)
