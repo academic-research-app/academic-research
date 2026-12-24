@@ -34,11 +34,12 @@ from . import zotero as O
 from . import export as E
 from . import core as N
 from . import tex as T
+from . import unquoted as Q
 from .widgets import botao, rotulo, tema_claro
 from .reader import radicais_do_trecho
 from .pdf_engine import Motor
 from . import __version__, settings as S
-from .i18n import tr, trn
+from .i18n import number, tr, trn
 from .reader_panel import PainelLeitor
 from .highlights_panel import PainelGrifos
 
@@ -153,8 +154,10 @@ class Janela(QMainWindow):
         self.situacoes = {}
         self.leitura = None                  # what the .tex files of the manuscript have, or None until they are read
         self.leitura_versao = 0
+        self.procura_texto = None, H.NoTexto('')
         self.registros_vistos = []           # the .bib entries that were valid in the last reading
         self.resultados_livro = {}           # identity of the quotation -> result of the last check
+        self.sem_aspas = None                # passages with the words of a PDF and no quotation marks, or None until they are looked for
         self.conferindo = None
         self.onde = ('acervo', set())        # where to look for the pasted quotation: library, cited works or chosen works
         self.restaurar_manuscritos()
@@ -431,7 +434,7 @@ class Janela(QMainWindow):
             self.conferindo['parar'] = True
             self.conferindo = None
         self.adotar_manuscrito(nome)
-        self.leitura, self.resultados_livro = None, {}
+        self.leitura, self.resultados_livro, self.sem_aspas = None, {}, None
         self.mudar_modo(self.config.value('conferir_modo', int(E.ha_manuscrito()), type=int), lembrar=False)
         self.mostrar_manuscrito()
         self.depois_do_bib()
@@ -507,9 +510,31 @@ class Janela(QMainWindow):
             return
         antes, agora = dict(self.registros_vistos), dict(registros)
         self.esquecer_conferencias(lambda chave, _: antes.get(chave) != agora.get(chave))
+        if self.sem_aspas and self.leitura and (lido['versao'] != self.leitura['versao'] or antes != agora):
+            self.sem_aspas['velha'] = True
         self.leitura, self.registros_vistos = lido, registros
         self.adotar_manuscrito(lido['nome'])
         self.mostrar_manuscrito()
+        self.marcar_usados()
+        self.refazer_sem_aspas()
+
+    def marcar_usados(self):
+        """The sign on the highlights and on the basket of what is already in the manuscript."""
+        self.grifos.marcar_usados()
+        for p in self.lista_cesta.passagens():
+            p['usado'] = self.no_texto(p['trecho'])
+        self.lista_cesta.viewport().update()
+
+    def no_texto(self, trecho):
+        lido = self.leitura or {}
+        if lido.get('texto') is not self.procura_texto[0]:
+            self.procura_texto = lido.get('texto'), H.NoTexto(lido.get('texto') or '')
+        return self.procura_texto[1].tem(trecho)
+
+    def refazer_sem_aspas(self):
+        """Whoever corrects a passage in the editor and comes back finds the search already repeated."""
+        if self.sem_aspas and self.sem_aspas.get('velha') and self.tipo_livro() == 'sem_aspas' and self.modo_livro() and not self.conferindo:
+            self.conferir_livro()
 
     def esquecer_conferencias(self, qual):
         """Drops the results that are no longer valid. `qual` receives the key of the work and the result."""
@@ -1577,6 +1602,8 @@ class Janela(QMainWindow):
         self.gravar_detalhes_cesta()
         atual = selecionar or (self.lista_cesta.passagem() or {}).get('id')
         itens = N.cesta(self.banco)
+        for p in itens:
+            p['usado'] = self.no_texto(p['trecho'])
         self.editando = None
         self.lista_cesta.preencher(itens)
         n = len(itens)
@@ -1905,11 +1932,13 @@ class Janela(QMainWindow):
         lay.addWidget(cartao)
         linha = QHBoxLayout()
         linha.setSpacing(4)
-        self.bt_diretas = botao(tr('Direct quotations'), lambda: self.mudar_tipo(False), linha, dica=tr('Text in quotation marks or in a block, compared word by word'))
-        self.bt_parafrases = botao(tr('Paraphrases'), lambda: self.mudar_tipo(True), linha,
+        self.bt_diretas = botao(tr('Direct quotations'), lambda: self.mudar_tipo('citacoes'), linha, dica=tr('Text in quotation marks or in a block, compared word by word'))
+        self.bt_parafrases = botao(tr('Paraphrases'), lambda: self.mudar_tipo('parafrases'), linha,
                                    dica=tr('Your own words with a citation: shows the cited page beside your sentence, for you to decide'))
+        self.bt_sem_aspas = botao(tr('No quotes'), lambda: self.mudar_tipo('sem_aspas'), linha,
+                                  dica=tr('Passages of your text with the same words as a PDF of the library, but without quotation marks'))
         grupo = QButtonGroup(self)
-        for b in (self.bt_diretas, self.bt_parafrases):
+        for b in (self.bt_diretas, self.bt_parafrases, self.bt_sem_aspas):
             b.setCheckable(True)
             grupo.addButton(b)
         self.bt_diretas.setChecked(True)
@@ -1927,6 +1956,7 @@ class Janela(QMainWindow):
                               dica=tr('Compares each item of the list with the PDF of the cited work. Nothing is changed.'))
         self.bt_relatorio = botao(tr('Report…'), self.mostrar_relatorio, linha, dica=tr('What to correct and which works are missing, to save or print'))
         linha.addStretch(1)
+        self.bt_revisar_bib = botao(tr('Review .bib…'), self.revisar_bib, linha, dica=tr('Missing data, mistakes, repeated works and works never cited'), plano=True)
         lay.addLayout(linha)
         self.estado_livro = rotulo('', 'suave', True)
         lay.addWidget(self.estado_livro)
@@ -1951,7 +1981,7 @@ class Janela(QMainWindow):
         divisor.addWidget(self.detalhe_livro)
         divisor.setSizes([300, 250])
         lay.addWidget(divisor, 1)
-        self.bt_aprovar = botao(tr('I read it: the page supports my sentence'), self.aprovar_parafrase)
+        self.bt_aprovar = botao(tr('I read it: the page supports my sentence'), self.aprovar)
         self.bt_aprovar.hide()
         linha = QHBoxLayout()
         self.bt_editor = botao(tr('Open in the editor'), self.abrir_no_editor, linha, 'lapis', tr('Opens your text editor at the line of this citation'))
@@ -1963,12 +1993,22 @@ class Janela(QMainWindow):
         return quadro
 
     def do_manuscrito(self):
-        """The citations of the chosen kind: direct quotations or paraphrases."""
-        return (self.leitura or {}).get('parafrases' if self.bt_parafrases.isChecked() else 'citacoes', [])
+        """The items of the chosen kind: direct quotations, paraphrases or passages without quotation marks."""
+        return ((self.sem_aspas if self.tipo_livro() == 'sem_aspas' else self.leitura) or {}).get(self.tipo_livro(), [])
 
-    def mudar_tipo(self, parafrases):
-        (self.bt_parafrases if parafrases else self.bt_diretas).setChecked(True)
+    def tipo_livro(self):
+        return 'parafrases' if self.bt_parafrases.isChecked() else 'sem_aspas' if self.bt_sem_aspas.isChecked() else 'citacoes'
+
+    def mudar_tipo(self, qual):
+        {'citacoes': self.bt_diretas, 'parafrases': self.bt_parafrases, 'sem_aspas': self.bt_sem_aspas}[qual].setChecked(True)
         self.mostrar_manuscrito()
+        self.refazer_sem_aspas()
+
+    def revisar_bib(self):
+        if not E.BIB.is_file():
+            self.recado.mostrar(tr('Choose your .bib file first.'), tr('Preferences…'), self.preferencias)
+            return
+        self.proteger(lambda: D.DialogoRevisaoBib(self).exec())
 
     def abrir_pagina_sugerida(self, qual):
         linha = self.quadro_livro.currentItem()
@@ -1980,8 +2020,9 @@ class Janela(QMainWindow):
     def abrir_parafrase(self, i, p):
         self.abrir_passagem(p, {(x,) for x in i['radicais']})
 
-    def aprovar_parafrase(self):
-        """Only the author can say that a paraphrase is faithful; the answer is kept until the sentence or the page changes."""
+    def aprovar(self):
+        """Only the author can say that a paraphrase is faithful, or that a passage is fine without quotation marks. The answer is
+        kept until the sentence changes."""
         linha = self.quadro_livro.currentItem()
         i = self.no_quadro[linha.data(0, Qt.UserRole)] if linha else None
         if not i:
@@ -1989,7 +2030,7 @@ class Janela(QMainWindow):
         sim, n = not i.get('aprovada'), linha.data(0, Qt.UserRole)
 
         def gravar():
-            N.aprovar_parafrase(L.marca_parafrase(i), sim, self.banco)
+            N.aprovar_parafrase(Q.marca(i) if i.get('sem_aspas') else L.marca_parafrase(i), sim, self.banco)
             self.mostrar_citacoes()
             if sim and self.no_quadro:              # the next one to read takes its place in the list
                 self.quadro_livro.setCurrentItem(self.quadro_livro.topLevelItem(min(n, len(self.no_quadro)-1)))
@@ -2004,8 +2045,10 @@ class Janela(QMainWindow):
         self.bt_escolher.setVisible(not ha)
         self.bt_trocar.setVisible(ha)
         lido = self.leitura or {'citacoes': [], 'parafrases': [], 'capitulos': [], 'nivel': 'chapter'}
-        for b, nome, qual in ((self.bt_diretas, tr('Direct quotations'), 'citacoes'), (self.bt_parafrases, tr('Paraphrases'), 'parafrases')):
-            b.setText(f'{nome} ({len(lido[qual])})' if lido[qual] else nome)
+        for b, nome, quais in ((self.bt_diretas, tr('Direct quotations'), lido['citacoes']), (self.bt_parafrases, tr('Paraphrases'), lido['parafrases']),
+                               (self.bt_sem_aspas, tr('No quotes'), (self.sem_aspas or {}).get('sem_aspas'))):
+            b.setText(f'{nome} ({len(quais)})' if quais else nome)
+        self.bt_revisar_bib.setVisible(E.BIB.is_file())
         quantas = Counter(c['capitulo'] for c in self.do_manuscrito())
         todos = {'chapter': tr('All chapters'), 'section': tr('All sections')}.get(lido['nivel'], tr('All files'))
         self.capitulo.preencher([(todos, '', True)]+[
@@ -2026,13 +2069,15 @@ class Janela(QMainWindow):
         antes = q.currentItem() and M.identidade(self.no_quadro[q.currentItem().data(0, Qt.UserRole)])
         cores = {'atencao': C.AVISO, 'certo': C.CERTO, 'perto': C.DESTAQUE}
         ordem = {'atencao': 0, 'novo': 1, 'perto': 2, 'sem': 3, 'certo': 4}
-        parafrases = self.bt_parafrases.isChecked()
+        tipo = self.tipo_livro()
         citacoes = M.recortar(self.do_manuscrito(), self.capitulo.currentData(), self.obra_citada.currentData())
-        novas = L.PARAFRASE_NOVA if parafrases else L.A_CONFERIR
-        itens = [{**c, **self.resultados_livro.get(M.identidade(c), novas)} for c in citacoes]
-        lidas = N.parafrases_lidas(self.banco) if parafrases else ()
+        novas = L.PARAFRASE_NOVA if tipo == 'parafrases' else L.A_CONFERIR
+        itens = [dict(c) if tipo == 'sem_aspas' else {**c, **self.resultados_livro.get(M.identidade(c), novas)} for c in citacoes]
+        lidas = N.parafrases_lidas(self.banco) if tipo != 'citacoes' else ()
         for i in itens if lidas else ():
-            if L.marca_parafrase(i) in lidas:
+            if tipo == 'sem_aspas' and Q.marca(i) in lidas:
+                i.update(Q.ACEITO)
+            elif tipo == 'parafrases' and L.marca_parafrase(i) in lidas:
                 i.update(L.APROVADA, aprovada=True)
         self.no_quadro = sorted(itens, key=lambda i: ordem[i['nivel']])
         q.blockSignals(True)
@@ -2055,8 +2100,11 @@ class Janela(QMainWindow):
         self.detalhe_livro.clear()
         i = self.no_quadro[linha.data(0, Qt.UserRole)] if linha else {}
         self.bt_editor.setEnabled(bool(i))
-        self.bt_aprovar.setVisible(bool(i.get('parafrase')))
-        self.bt_aprovar.setText(tr('Read again') if i.get('aprovada') else tr('I read it: the page supports my sentence'))
+        self.bt_aprovar.setVisible(bool(i.get('parafrase') or i.get('sem_aspas')))
+        if i.get('sem_aspas'):
+            self.bt_aprovar.setText(tr('Show it as a problem again') if i.get('aprovada') else tr('It is fine without quotation marks'))
+        else:
+            self.bt_aprovar.setText(tr('Read again') if i.get('aprovada') else tr('I read it: the page supports my sentence'))
         if linha:
             self.detalhe_livro.setHtml(L.detalhe_html(i))
             if abrir and i.get('passagem'):
@@ -2068,8 +2116,8 @@ class Janela(QMainWindow):
     def mostrar_relatorio(self):
         """The items in view, in the order of the manuscript, with their results."""
         ordem = {M.identidade(c): n for n, c in reversed(list(enumerate(self.do_manuscrito())))}
-        itens = sorted(self.no_quadro, key=lambda i: ordem.get(M.identidade(i), 0))
-        parte = [(self.bt_parafrases if self.bt_parafrases.isChecked() else self.bt_diretas).text().split(' (')[0],
+        itens = sorted((i for i in self.no_quadro if not (i.get('sem_aspas') and i.get('aprovada'))), key=lambda i: ordem.get(M.identidade(i), 0))
+        parte = [{'citacoes': tr('Direct quotations'), 'parafrases': tr('Paraphrases'), 'sem_aspas': tr('Same words, without quotation marks')}[self.tipo_livro()],
                  *(c.currentText().rsplit(' (', 1)[0] for c in (self.capitulo, self.obra_citada) if c.currentData())]
         D.DialogoRelatorio(self, Y.gerar(itens, self.registros(), self.nome_manuscrito(), ' · '.join(parte))).exec()
 
@@ -2089,14 +2137,17 @@ class Janela(QMainWindow):
         for w in (self.capitulo, self.obra_citada):
             w.setEnabled(not ocupado and w.count() > 1)
         self.bt_trocar.setEnabled(not ocupado)
-        parafrases = self.bt_parafrases.isChecked()
+        parafrases, sem_aspas = self.bt_parafrases.isChecked(), self.bt_sem_aspas.isChecked()
         self.detalhe_livro.setPlaceholderText('' if not n else tr('Click a sentence to see it beside the cited page.') if parafrases else
                                               tr('Click a quotation to see the comparison and open the page of the PDF.'))
         por_ver = [i for i in self.no_quadro if M.identidade(i) not in self.resultados_livro]
         self.bt_livro.setEnabled(ocupado or n > 0)
         self.bt_livro.setText(tr('Stop') if ocupado else tr('Check') if not n else tr('Check again') if not por_ver else
                               trn('Compare {n} paraphrase', 'Compare {n} paraphrases', n) if parafrases else trn('Check {n} quotation', 'Check {n} quotations', n))
-        self.bt_relatorio.setVisible(not ocupado and any(i['nivel'] != 'novo' for i in self.no_quadro))
+        self.bt_relatorio.setVisible(not ocupado and any(i['nivel'] == 'atencao' if sem_aspas else i['nivel'] != 'novo' for i in self.no_quadro))
+        if sem_aspas and not ocupado:
+            self.bt_livro.setEnabled(bool(lido and lido['arquivos']))
+            self.bt_livro.setText(tr('Search again') if self.sem_aspas else tr('Search'))
         if ocupado:
             return
         if not E.ha_manuscrito():
@@ -2105,6 +2156,8 @@ class Janela(QMainWindow):
             texto = tr('Reading the manuscript…')
         elif not lido['arquivos']:
             texto = tr('There are no .tex files in this folder.')
+        elif sem_aspas:
+            texto = self.estado_sem_aspas(niveis)
         elif not self.do_manuscrito():
             texto = (tr('This manuscript does not cite any work yet.') if not lido['notas'] else tr('No paraphrases: all the citations go with direct quotations.') if parafrases else
                      tr('No direct quotations. The citations of this manuscript go with paraphrases: see them in the button above.'))
@@ -2122,6 +2175,19 @@ class Janela(QMainWindow):
             texto = ', '.join(frase for nivel, frase in frases.items() if niveis[nivel])+'.'
         self.estado_livro.setText(texto)
 
+    def estado_sem_aspas(self, niveis):
+        if self.sem_aspas is None:
+            return tr('Looks for sentences of yours with eight or more words in a row equal to a PDF of the library, and without quotation marks. '
+                      'Translations and changed sentences are not found.')
+        n = niveis['atencao']
+        texto = (trn('{n} passage has the words of a PDF and no quotation marks.', '{n} passages have the words of a PDF and no quotation marks.', n) if n else
+                 tr('No passage with the words of a PDF was left without quotation marks.'))
+        if niveis['lida']:
+            texto += ' '+trn('{n} accepted by you.', '{n} accepted by you.', niveis['lida'])
+        if self.sem_aspas['proprias']:
+            texto += ' '+tr('Not compared, because it seems to be your own manuscript: {works}.').format(works='; '.join(self.sem_aspas['proprias']))
+        return texto
+
     def conferir_livro(self):
         """Compares the chosen quotations with the PDFs. During the check, the same button stops it."""
         if self.conferindo:
@@ -2132,24 +2198,36 @@ class Janela(QMainWindow):
         controle = self.conferindo = {'parar': False}
         pasta, registros = E.PASTA, self.registros()
         recorte = self.capitulo.currentData(), self.obra_citada.currentData()
-        quais = 'parafrases' if self.bt_parafrases.isChecked() else 'citacoes'
+        quais = self.tipo_livro()
 
         def trabalho(progresso):
             lido = M.ler(pasta)              # what is saved now is what counts
+            if quais == 'sem_aspas':
+                return lido, Q.procurar(pasta, self.banco, registros, lambda n, total: progresso(n, str(total)), lambda: controle['parar'] or self.fechando)
             citacoes = M.recortar(lido[quais], *recorte)
             return lido, L.conferir_citacoes(citacoes, self.banco, registros, lambda n: progresso(n, str(len(citacoes))),
                                              lambda: controle['parar'] or self.fechando)
 
         def andamento(n, total):
             if controle is self.conferindo:
-                self.estado_livro.setText(tr('Checking {n} of {total}…').format(n=n, total=total))
+                self.estado_livro.setText(tr('Searching page {n} of {total}…').format(n=number(n), total=number(int(total))) if quais == 'sem_aspas' else
+                                          tr('Checking {n} of {total}…').format(n=n, total=total))
 
         def receber(r):
             if controle is self.conferindo:
-                self.conferindo = None
+                if self.sem_aspas and quais == 'sem_aspas':
+                    self.sem_aspas['velha'] = False
                 self.receber_manuscrito(r[0])
-                self.resultados_livro.update(r[1])
-                self.mostrar_citacoes(abrir=True)
+                self.conferindo = None
+                if quais == 'sem_aspas':
+                    if r[1]:                 # None: it was stopped, and the last list stays
+                        self.sem_aspas = {'sem_aspas': r[1]['itens'], 'proprias': r[1]['proprias']}
+                    elif self.sem_aspas:
+                        self.sem_aspas['velha'] = False
+                    self.mostrar_manuscrito()
+                else:
+                    self.resultados_livro.update(r[1])
+                    self.mostrar_citacoes(abrir=True)
 
         def falhar(e):
             if controle is self.conferindo:
@@ -2157,7 +2235,7 @@ class Janela(QMainWindow):
                 self.mostrar_estado_livro()
             self.erro(e)
         self.mostrar_estado_livro()
-        self.estado_livro.setText(tr('Opening the cited works…'))
+        self.estado_livro.setText(tr('Reading the manuscript…') if quais == 'sem_aspas' else tr('Opening the cited works…'))
         self.executar(trabalho, receber, falhar, andamento)
 
     # ---------- library ----------

@@ -103,6 +103,19 @@ A cesta é para os trechos que vão entrar no texto; os grifos são a sua leitur
 Os grifos e sublinhados feitos no Zotero aparecem na mesma lista, com a marca **Zotero**, e acompanham o que você faz lá. Dá para pesquisar, copiar e mandar para a cesta;
 para mudar, use o Zotero.
 
+### Temas
+
+Escreva um ou mais temas abaixo da lista, separados por vírgula, como em `método, memória`. O menu acima da lista passa a mostrar só os grifos de um tema, de todas as obras,
+ou os que ainda estão sem tema. A pesquisa também encontra os temas, e **Exportar** os inclui.
+
+Para dar o mesmo tema a muitos grifos, pesquise primeiro, clique em qualquer um deles com o botão direito e escolha **Tema para os … grifos da lista…**. Os grifos do Zotero
+também podem ter temas: eles ficam guardados neste programa, e o Zotero não é alterado. As etiquetas que eles já têm lá aparecem como temas.
+
+### O que já está no seu texto
+
+Um grifo que você já citou no manuscrito mostra **✓ No seu texto**, e os trechos da cesta também. **Ainda fora do meu texto** esconde esses e deixa só o que você ainda não
+usou. O que conta são as palavras originais: uma tradução ou uma paráfrase não é reconhecida.
+
 ## Copiar
 
 Ao soltar o mouse aparece uma barrinha com as opções. Pelo teclado:
@@ -146,6 +159,19 @@ No alto, à direita, uma etiqueta mostra a situação da obra aberta:
 
 O arquivo só é alterado quando você confirma. Antes, uma cópia é guardada em `~/.local/share/academic-research/bib-backups/`. A entrada vai para o fim, e
 nada do que já existe é tocado. **Desfazer** volta ao que era, desde que você não tenha editado o arquivo depois.
+
+### Revisão do arquivo
+
+**Revisar .bib…**, na aba **Conferir**, ou **Revisar o arquivo .bib…**, no menu, percorre o arquivo inteiro:
+
+- **Erro:** nomes separados por `;`, ano que não é número, ISBN errado, DOI escrito como endereço, sinal que faz o LaTeX parar;
+- **Fora do .bib** e **Chave repetida:** o que sairia errado no texto impresso;
+- **Incompleta:** obras citadas sem editora, local, ano ou periódico. Se o seu acervo souber, a resposta aparece;
+- **Obra repetida:** duas entradas da mesma edição;
+- **Nunca citada:** só para você saber. Elas não saem impressas.
+
+Nada é alterado no arquivo. Dê dois cliques num item para abri-lo no editor, na linha certa; quando você voltar, a lista é refeita. O que cada tipo de obra precisa ter
+depende do estilo que você usa: tome **Incompleta** como um lembrete.
 
 ### Dados da referência
 
@@ -233,6 +259,22 @@ comum marcadas, e lista outras páginas da mesma obra que usam essas palavras. C
 
 São só pistas, porque uma boa paráfrase troca as palavras. A decisão é sua: leia a página e clique em **Li: a página sustenta a minha frase**.
 O programa se lembra disso até você mudar a frase ou a página.
+
+### Sem aspas
+
+**Sem aspas** procura o contrário: frases suas com oito ou mais palavras seguidas iguais às de um PDF do acervo, mas sem aspas, quase sempre esquecidas durante as
+anotações. Ficam de fora o que está entre aspas, os blocos, as epígrafes e as notas de rodapé. Clique em **Pesquisar**; leva alguns segundos.
+
+| Situação | O que quer dizer |
+|---|---|
+| **Sem aspas** | O parágrafo cita a obra, mas o leitor não tem como saber que as palavras não são suas |
+| **Sem citar** | O parágrafo cita outra obra, ou nenhuma. As mesmas palavras podem vir de uma fonte mais antiga: olhe antes de corrigir |
+| **Aceito** | Você disse que está bem assim: uma expressão comum, o nome de uma lei, uma definição que todos usam |
+
+![Uma frase com as palavras do artigo citado e sem aspas, e as mesmas palavras marcadas na página](images/pt-BR/unquoted.png)
+
+Corrija o texto no editor e volte: a busca se repete sozinha. A comparação é só com os PDFs do seu acervo, no seu computador. Ela não encontra traduções nem frases com as
+palavras trocadas, e não substitui o verificador de similaridade de uma universidade ou revista. Se houver no acervo um PDF do seu próprio manuscrito, ele fica de fora.
 
 ### Uma citação
 

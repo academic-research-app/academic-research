@@ -44,6 +44,7 @@ def criar_menu(janela):
     menu.addSeparator()
     acao(tr('Preferences…'), janela.preferencias, 'Ctrl+,')
     acao(tr('Synonym dictionary…'), janela.editar_sinonimos)
+    acao(tr('Review the .bib file…'), janela.revisar_bib)
     acao(tr('Copies of my work…'), lambda: DialogoCopias(janela).exec())
     menu.addSeparator()
     b.coluna = acao(tr('Left column'), janela.alternar_lateral, 'F9')
@@ -72,8 +73,8 @@ def resumo(n):
     """“3 highlights, 12 passages in the basket”."""
     partes = (trn('{n} highlight', '{n} highlights', n['grifos']), trn('{n} passage in the basket', '{n} passages in the basket', n['cesta']),
               trn('page numbers of {n} work', 'page numbers of {n} works', n['paginas']), trn('data of {n} work', 'data of {n} works', n['fichas']),
-              trn('{n} paraphrase read', '{n} paraphrases read', n['lidas']))
-    return ', '.join(p for p, k in zip(partes, ('grifos', 'cesta', 'paginas', 'fichas', 'lidas')) if n[k])
+              trn('{n} sentence you approved', '{n} sentences you approved', n['lidas']), trn('themes of {n} highlight from Zotero', 'themes of {n} highlights from Zotero', n['temas']))
+    return ', '.join(p for p, k in zip(partes, ('grifos', 'cesta', 'paginas', 'fichas', 'lidas', 'temas')) if n[k])
 
 
 def quando(d):

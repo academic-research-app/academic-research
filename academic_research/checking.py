@@ -20,11 +20,12 @@ CORTE = re.compile(r'\[[^\]]*\]|…|\.\.\.')
 # ---------- searching inside a work ----------
 class TextoObra:
     """All the words of a work in sequence, to find passages that cross pages."""
-    def __init__(self, obra, c):
+    def __init__(self, obra, c, entre=(0, 10**9)):
+        """entre: only these pages, when it is already known where to look."""
         self.obra, self.c, self.palavras, self.paginas, self.inicios = obra, c, [], [], []
         # The words come clean from the index; the text as printed is read only for the pages of the passage found.
         for r in c.execute('SELECT p.id,p.pdf_pag,n.texto FROM paginas p JOIN paginas_norm n ON n.rowid=p.id '
-                           'WHERE p.obra_id=? ORDER BY p.pdf_pag', (obra['id'],)):
+                           'WHERE p.obra_id=? AND p.pdf_pag BETWEEN ? AND ? ORDER BY p.pdf_pag', (obra['id'], *entre)):
             self.paginas.append((r[0], r[1]))
             self.inicios.append(len(self.palavras))
             self.palavras += r[2].split()
@@ -347,7 +348,9 @@ def detalhe_html(item):
         return parafrase_html(item)
     cor = {'certo': K.CERTO, 'atencao': K.AVISO}.get(item['nivel'], K.SUAVE)
     saida = (f'<p style="color:{cor}"><b>{html.escape(item["rotulo"])}.</b> {html.escape(item["explica"])}</p>')
-    if item.get('achado') and item['rotulo'] != tr('Matches'):
+    if item.get('sem_aspas') and N.normalizar(item['texto']) == N.normalizar(item['achado']):
+        saida += f'<p><b>{tr("In your text")}:</b> {html.escape(item["texto"])}</p>'
+    elif item.get('achado') and item['rotulo'] != tr('Matches'):
         original = item['comparado'] != item['texto']
         saida += _par_html(CORTE.sub('[…]', item['comparado']), item['achado'], tr('Original text in your citation') if original else tr('In your text'), tr('In the PDF'))
     else:

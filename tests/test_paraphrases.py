@@ -79,7 +79,7 @@ class NaJanela(CasoJanela):
         w = self.abrir()                                             # kept, until the sentence changes
         w.reler_manuscrito()
         self.esperar(w)
-        w.mudar_tipo(True)
+        w.mudar_tipo('parafrases')
         self.assertEqual(sorted(i['rotulo'] for i in w.no_quadro), ['Read by you', 'To check', 'To check', 'To check'])
         (self.pasta/'livro.tex').write_text(TEX.replace('acima daquilo', 'além daquilo'), encoding='utf-8')
         w.reler_manuscrito()

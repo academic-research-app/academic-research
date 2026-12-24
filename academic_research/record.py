@@ -313,7 +313,8 @@ class Folha(QFrame):
             self.imagem.setText(erro)
 
     def encerrar(self):
-        self.pedido = -1
+        self.espera.stop()                               # a resize just before closing must not draw the page again
+        self.pedido, self.obra = -1, None
 
     def resizeEvent(self, evento):
         super().resizeEvent(evento)

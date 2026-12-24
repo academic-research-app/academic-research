@@ -3,6 +3,17 @@
 What changed for whoever uses Academic Research, newest first. Version numbers follow [Semantic Versioning](https://semver.org).
 Packages are on the [releases page](https://github.com/academic-research-app/academic-research/releases).
 
+## 1.5.0 – 2026-12-24
+
+### Added
+
+- **No quotes**, in the Check tab: finds the sentences of your text with eight or more words in a row equal to a PDF of the library and without quotation marks, and shows
+  the page they come from. What may stay as it is can be accepted, and the list is made again when you correct the text.
+- **Review of the `.bib` file:** what is missing in each cited work, what the library knows about it, typing mistakes, repeated works and works never cited. The file is
+  not changed; each item opens in your editor.
+- **Themes** in the highlights: bring together passages of different works, also those made in Zotero, whose tags appear as themes. A theme can be given at once to everything in the list.
+- Highlights and passages of the basket that are already quoted in your manuscript show **✓ In your text**, and can be hidden from the list.
+
 ## 1.4.0 – 2026-12-24
 
 ### Added

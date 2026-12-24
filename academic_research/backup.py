@@ -45,13 +45,15 @@ def reunir(banco=None):
             obra = obras.get(r['obra_id']) or json.loads(r['obra'] or '{}')
             return {'work': chaves.get(r['obra_id']) or obra.get('chave'), **{k: r[k] for k in campos}, 'data': obra}
         cesta = [com_obra(r, DO_ITEM) for r in c.execute('SELECT * FROM cesta ORDER BY ordem,id')]
-        grifos = [com_obra(r, DO_GRIFO) for r in c.execute('SELECT * FROM grifos WHERE zotero IS NULL ORDER BY id')]
+        grifos = [{**com_obra(r, DO_GRIFO), **({'themes': json.loads(r['temas'])} if r['temas'] else {})}
+                  for r in c.execute('SELECT * FROM grifos WHERE zotero IS NULL ORDER BY id')]
+        do_zotero = {r['zotero']: json.loads(r['temas']) for r in c.execute('SELECT * FROM temas_zotero ORDER BY zotero')}
         faixas = [{'work': chaves[r['obra_id']], 'ranges': [r['inicio'], r['fim'], r['deslocamento']]}
                   for r in c.execute('SELECT * FROM faixas ORDER BY obra_id,inicio') if r['obra_id'] in chaves]
         lidas = [[r['marca'], r['quando']] for r in c.execute('SELECT * FROM lidas ORDER BY marca')]
     # The data of each work is written once, however many passages it has.
     dados = {i['work']: i.pop('data') for i in cesta+grifos}
-    return {'basket': cesta, 'highlights': grifos, 'pages': faixas, 'read': lidas, 'completed': {k: json.loads(f) for k, f in sorted(fichas.items()) if f},
+    return {'basket': cesta, 'highlights': grifos, 'pages': faixas, 'read': lidas, 'zotero_themes': do_zotero, 'completed': {k: json.loads(f) for k, f in sorted(fichas.items()) if f},
             'works': {k: {c: v for c, v in o.items() if v not in (None, '')} for k, o in sorted(dados.items(), key=lambda x: str(x[0]))},
             'synonyms': _ler(P.SINONIMOS), 'left_out': _ler(O.EXCLUIDAS)}
 
@@ -64,7 +66,7 @@ def _conteudo(d):
 def quantos(d):
     """How much there is in a copy. Synonyms and works left out do not count: they exist from the start."""
     return {'grifos': len(d['highlights']), 'cesta': len(d['basket']), 'paginas': len({f['work'] for f in d['pages']}),
-            'fichas': len(d['completed']), 'lidas': len(d['read'])}
+            'fichas': len(d['completed']), 'lidas': len(d['read']), 'temas': len(d.get('zotero_themes', ()))}      # copies before 1.5 have no themes
 
 
 def _completa(d):
@@ -79,6 +81,8 @@ def _completa(d):
         r[0], r[1]
     for obra in (*d['works'].values(), *d['completed'].values()):
         obra.items()
+    for temas in (*d.get('zotero_themes', {}).values(), *(g.get('themes', []) for g in d['highlights'])):
+        ', '.join(temas)
 
 
 def abrir(arquivo):
@@ -144,7 +148,7 @@ def limpar(banco=None):
 def restaurar(d, banco=None):
     """Brings back what is in the copy and is missing here. Nothing that exists now is removed or replaced. Returns how many of each."""
     banco = banco or N.BANCO
-    voltaram = dict.fromkeys(('grifos', 'cesta', 'paginas', 'fichas', 'lidas'), 0)
+    voltaram = dict.fromkeys(('grifos', 'cesta', 'paginas', 'fichas', 'lidas', 'temas'), 0)
     with N.conectar(banco) as c:
         c.execute('BEGIN IMMEDIATE')
         nova = not c.execute('SELECT EXISTS(SELECT 1 FROM obras) OR EXISTS(SELECT 1 FROM cesta) OR EXISTS(SELECT 1 FROM grifos)').fetchone()[0]
@@ -188,14 +192,17 @@ def restaurar(d, banco=None):
                           (marca[0], *(i[k] for k in DO_ITEM), copia_da_obra(i['work'])))
                 voltaram['cesta'] += 1
         lugar = lambda oid, g: (oid, g['pdf_pag'], N.normalizar(g['texto']), json.dumps(H.primeira_caixa(g['caixas'])))
-        ja = {lugar(r['obra_id'], r) for r in c.execute('SELECT * FROM grifos WHERE zotero IS NULL')}
+        ja = {lugar(r['obra_id'], r): r['id'] for r in c.execute('SELECT * FROM grifos WHERE zotero IS NULL')}
         for g in d['highlights']:
             marca = lugar(dono(g['work']), g)
             if marca not in ja:
-                ja.add(marca)
-                c.execute('INSERT INTO grifos(obra_id,'+','.join(DO_GRIFO)+',obra) VALUES('+','.join('?'*(len(DO_GRIFO)+2))+')',
-                          (marca[0], *(g[k] for k in DO_GRIFO), copia_da_obra(g['work'])))
+                ja[marca] = c.execute('INSERT INTO grifos(obra_id,'+','.join(DO_GRIFO)+',obra) VALUES('+','.join('?'*(len(DO_GRIFO)+2))+')',
+                                      (marca[0], *(g[k] for k in DO_GRIFO), copia_da_obra(g['work']))).lastrowid
                 voltaram['grifos'] += 1
+            if g.get('themes'):
+                c.execute("UPDATE grifos SET temas=? WHERE id=? AND COALESCE(temas,'')=''", (json.dumps(g['themes'], ensure_ascii=False), ja[marca]))
+        for chave, temas in d.get('zotero_themes', {}).items():
+            voltaram['temas'] += c.execute('INSERT OR IGNORE INTO temas_zotero VALUES(?,?)', (chave, json.dumps(temas, ensure_ascii=False))).rowcount
         for marca, quando in d['read']:
             voltaram['lidas'] += c.execute('INSERT OR IGNORE INTO lidas VALUES(?,?)', (marca, quando)).rowcount
     if nova:                                           # in a library in use, these two lists may have been changed on purpose

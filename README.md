@@ -40,6 +40,7 @@ you already made in Zotero. The PDF file is not changed.
 **Checks the quotations of your manuscript.** It reads your `.tex` files, finds each direct quotation in the cited PDF and
 tells you which ones match, which cite the wrong page and which differ from the original, word by word. Check the whole text,
 one chapter or one cited work, and switch between your papers and your thesis whenever you need. Paraphrases are shown beside the cited page, for you to judge.
+It also finds sentences with the words of a PDF that were left without quotation marks, and reviews your `.bib` file: missing data, mistakes and repeated works.
 
 ![The manuscript in use, the filters by section and by work, the status of each quotation and the differences from the PDF](docs/images/en/check.png)
 
@@ -120,7 +121,7 @@ columns are in Portuguese, the language the application was born in; comments an
 | `front_matter.py`, `reference.py`, `record.py` | Reference data printed in the PDF, and the form that completes them |
 | `pdf_text.py`, `tex.py` | Selection and conversion to LaTeX |
 | `export.py`, `bibtex.py` | `.bib` file and export |
-| `manuscript.py`, `checking.py` | Reading of the manuscript and quotation check |
+| `manuscript.py`, `checking.py`, `unquoted.py`, `bib_review.py` | Reading of the manuscript, quotation check, passages without quotation marks and review of the `.bib` file |
 
 [Issues](https://github.com/academic-research-app/academic-research/issues) and pull requests are welcome, in English or Portuguese.
 

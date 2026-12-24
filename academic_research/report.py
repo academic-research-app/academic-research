@@ -34,7 +34,7 @@ def gerar(itens, registros, titulo='', parte='', quando=None):
         grupos.setdefault('falta' if i.get('sem_pdf') else 'certo' if i.get('aprovada') else i['nivel'], []).append(i)
     quantos = {k: len(v) for k, v in grupos.items()}
     linhas = [f"# {tr('Check of the citations')}{': '+_md(titulo) if titulo else ''}", '',
-              ' · '.join(filter(None, ((quando or date.today()).strftime(tr('%Y-%m-%d')), _md(parte), trn('{n} citation', '{n} citations', len(itens))))), '']
+              ' · '.join(filter(None, ((quando or date.today()).strftime(tr('%Y-%m-%d')), _md(parte), trn('{n} passage', '{n} passages', len(itens)) if itens and itens[0].get('sem_aspas') else trn('{n} citation', '{n} citations', len(itens))))), '']
     resumo = (('certo', trn('{n} matches', '{n} match', quantos.get('certo', 0))), ('perto', trn('{n} on a page that fits', '{n} on pages that fit', quantos.get('perto', 0))),
               ('atencao', trn('{n} needs attention', '{n} need attention', quantos.get('atencao', 0))),
               ('falta', trn('{n} without the PDF of the work', '{n} without the PDF of the work', quantos.get('falta', 0))),

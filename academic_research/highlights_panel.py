@@ -1,10 +1,11 @@
 """The Highlights tab: everything marked while reading, with its colour and note, to search, use in the text and find again in the PDF."""
 from collections import Counter
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFrame, QHBoxLayout, QLineEdit, QMenu, QPlainTextEdit, QSplitter, QStackedWidget,
+from PySide6.QtCore import QStringListModel, Qt, QTimer
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QCompleter, QFrame, QHBoxLayout, QInputDialog, QLineEdit, QMenu, QPlainTextEdit, QSplitter, QStackedWidget,
     QVBoxLayout, QWidget)
 
+from . import core as N
 from . import dialogs as D
 from . import highlights as H
 from . import widgets as C
@@ -12,11 +13,29 @@ from .i18n import tr, trn
 from .widgets import botao, rotulo
 
 
+SEM_TEMA = '\0'                                         # no theme can have this name
+
+
+class CompletaTemas(QCompleter):
+    """Completes only the theme being written, after the last comma."""
+    def __init__(self, campo):
+        super().__init__(QStringListModel(campo), campo)
+        self.campo = campo
+        self.setCaseSensitivity(Qt.CaseInsensitive)
+
+    def splitPath(self, texto):
+        return [texto.rpartition(',')[2].strip()]
+
+    def pathFromIndex(self, indice):
+        antes = self.campo.text().rpartition(',')[0]
+        return (antes+', ' if antes else '')+str(indice.data())
+
+
 class PainelGrifos(QWidget):
     def __init__(self, janela):
         super().__init__()
         self.janela, self.leitor = janela, janela.leitor
-        self.todos, self.editando, self.marca = [], None, None
+        self.todos, self.editando, self.com_temas, self.marca = [], None, None, None
         fora = QVBoxLayout(self)
         fora.setContentsMargins(0, 10, 4, 4)
         self.centro = QStackedWidget()
@@ -45,9 +64,9 @@ class PainelGrifos(QWidget):
         botao(tr('Export…'), self.exportar, linha, dica=tr('Quotations, citations, bibliography or Markdown for the highlights of the list'))
         lay.addLayout(linha)
         self.campo = QLineEdit()
-        self.campo.setPlaceholderText(tr('Search in the highlights and notes'))
+        self.campo.setPlaceholderText(tr('Search in the highlights, notes and themes'))
         self.campo.setClearButtonEnabled(True)
-        self.campo.setAccessibleName(tr('Search in the highlights and notes'))
+        self.campo.setAccessibleName(tr('Search in the highlights, notes and themes'))
         self.espera_busca = self._pausa(180, self.aplicar)
         self.campo.textChanged.connect(lambda _: self.espera_busca.start())
         lay.addWidget(self.campo)
@@ -59,6 +78,15 @@ class PainelGrifos(QWidget):
         linha.addSpacing(8)
         self.resumo = C.RotuloCurto('', 'suave')
         linha.addWidget(self.resumo, 1)
+        lay.addLayout(linha)
+        linha = QHBoxLayout()
+        self.tema = C.Escolha(tr('Theme'))
+        self.tema.currentIndexChanged.connect(lambda _: self.aplicar())
+        linha.addWidget(self.tema, 1)
+        self.so_novos = QCheckBox(tr('Not in my text yet'))
+        self.so_novos.setToolTip(tr('Hides the highlights already quoted in your manuscript'))
+        self.so_novos.toggled.connect(lambda _: self.aplicar())
+        linha.addWidget(self.so_novos)
         lay.addLayout(linha)
         divisor = QSplitter(Qt.Vertical)
         divisor.setChildrenCollapsible(False)
@@ -82,6 +110,13 @@ class PainelGrifos(QWidget):
         self.aviso_zotero = rotulo(tr('From Zotero: change it there'), 'suave')
         linha.addWidget(self.aviso_zotero)
         d.addLayout(linha)
+        self.temas = QLineEdit()
+        self.temas.setPlaceholderText(tr('Themes, separated by commas'))
+        self.temas.setAccessibleName(tr('Themes'))
+        self.completa = CompletaTemas(self.temas)
+        self.temas.setCompleter(self.completa)
+        self.temas.editingFinished.connect(self.gravar_temas)
+        d.addWidget(self.temas)
         self.nota = QPlainTextEdit()
         self.nota.setMinimumHeight(44)
         self.nota.setPlaceholderText(tr('Your note about this passage…'))
@@ -93,7 +128,7 @@ class PainelGrifos(QWidget):
         divisor.addWidget(self.detalhe)
         divisor.setStretchFactor(0, 4)
         divisor.setStretchFactor(1, 1)
-        divisor.setSizes([460, 130])
+        divisor.setSizes([430, 160])
         lay.addWidget(divisor, 1)
         acoes = QHBoxLayout()
         self.bt_copiar = janela.botao_copiar(acoes, self.copiar)
@@ -125,8 +160,43 @@ class PainelGrifos(QWidget):
         """Reads the highlights again and updates the list and the page."""
         self.gravar_nota()
         self.todos, self.marca = H.listar(self.janela.banco), H.marca_do_zotero(self.janela.banco)
+        for p in self.todos:
+            p['usado'] = self.janela.no_texto(p['trecho'])
         self.pintar()
         self.aplicar(selecionar)
+
+    def marcar_usados(self):
+        """The manuscript was read again: some highlights may be in it now, or no longer."""
+        mudaram = False
+        for p in self.todos:
+            usado = self.janela.no_texto(p['trecho'])
+            mudaram, p['usado'] = mudaram or usado != p.get('usado'), usado
+        if mudaram:
+            self.aplicar()
+
+    def conhecidos(self):
+        """The themes in use, with the number of highlights, in alphabetical order."""
+        return sorted(Counter(t for p in self.todos for t in H.temas_de(p)).items(), key=lambda x: N.normalizar(x[0]))
+
+    def mostrar_temas(self):
+        temas, sem = self.conhecidos(), sum(not H.temas_de(p) for p in self.todos)
+        self.tema.preencher([(tr('All themes'), '', True)]+[(f'{t} ({n})', t, True) for t, n in temas]
+                            + ([(tr('Without a theme')+f' ({sem})', SEM_TEMA, True)] if temas and sem else []))
+        self.tema.setEnabled(bool(temas))
+        self.completa.model().setStringList([t for t, _ in temas])
+        self.so_novos.setVisible(any(p.get('usado') for p in self.todos) or self.so_novos.isChecked())
+
+    def limpar_filtros(self):
+        """What has just been marked, or asked for, must be in view."""
+        for w in (self.campo, self.tema, self.so_novos, *self.cores.values()):
+            w.blockSignals(True)
+        self.campo.clear()
+        self.tema.setCurrentIndex(0)
+        self.so_novos.setChecked(False)
+        for ponto in self.cores.values():
+            ponto.setChecked(False)
+        for w in (self.campo, self.tema, self.so_novos, *self.cores.values()):
+            w.blockSignals(False)
 
     def conferir_novos(self):
         """After looking at Zotero: rebuilds the list only if something came in, changed or left."""
@@ -158,11 +228,14 @@ class PainelGrifos(QWidget):
         self.gravar_nota()
         self.espera_busca.stop()
         self.centro.setCurrentIndex(1 if self.todos else 0)
+        self.mostrar_temas()
         obra = self.leitor.obra
         so_nesta = self.so_nesta and bool(obra)
         self.bt_nesta.setEnabled(bool(obra))
         (self.bt_nesta if so_nesta else self.bt_todas).setChecked(True)
         achados = H.filtrar(self.todos, self.campo.text(), obra_id=obra['id'] if so_nesta else None)
+        tema, so_novos = self.tema.currentData(), self.so_novos.isChecked()
+        achados = [p for p in achados if not (so_novos and p.get('usado')) and (not tema or (tema in H.temas_de(p) if tema != SEM_TEMA else not H.temas_de(p)))]
         quantos = Counter(H.cor_proxima(p['cor']) for p in achados)
         for cor, ponto in self.cores.items():             # only the colours in use are offered
             ponto.setVisible(bool(quantos[cor]) or ponto.isChecked())
@@ -185,7 +258,7 @@ class PainelGrifos(QWidget):
         obras = len({p['obra']['id'] for p in lista})
         texto = trn('{n} highlight', '{n} highlights', len(lista))
         if not lista:
-            texto = tr('No highlight in this work yet.') if so_nesta and not self.campo.text().strip() and not cores else tr('No highlight found.')
+            texto = tr('No highlight in this work yet.') if so_nesta and not self.campo.text().strip() and not cores and not tema and not so_novos else tr('No highlight found.')
         elif not so_nesta:
             texto += ' · '+trn('{n} work', '{n} works', obras)
         self.resumo.definir(texto)
@@ -212,6 +285,9 @@ class PainelGrifos(QWidget):
         p = self.lista.passagem()
         self.editando = None
         self.detalhe.setVisible(bool(p))
+        self.temas.setText(', '.join(p['temas']) if p else '')
+        self.temas.setToolTip(tr('Tags in Zotero: {tags}').format(tags=', '.join(p['etiquetas'])) if p and p['etiquetas'] else
+                              tr('To bring together highlights of different works. Example: method, memory'))
         self.nota.setPlainText(p['anotacao'] if p else '')
         self.nota.setReadOnly(bool(p and p['zotero']))
         self.nota.setVisible(not (p and p['zotero'] and not p['anotacao']))
@@ -222,8 +298,52 @@ class PainelGrifos(QWidget):
             b.setEnabled(bool(p))
         self.bt_remover.setEnabled(bool(p) and not p['zotero'])
         self.editando = p['grifo'] if p and not p['zotero'] else None
+        self.com_temas = p['grifo'] if p else None
+
+    def gravar_temas(self):
+        p = self.com_temas is not None and self.achar(self.com_temas)
+        if p:
+            temas = H.temas_digitados(self.temas.text(), [t for t, _ in self.conhecidos()])
+            if temas != p['temas']:
+                self.definir_temas([(p, temas)])
+
+    def definir_temas(self, novos):
+        """novos: [(highlight, its themes)]. The list stays as it is, so that the card does not run away while it is being filled in."""
+        for p, temas in novos:
+            self.janela.proteger(lambda p=p, temas=temas: H.definir_temas(p['grifo'], temas, self.janela.banco))
+            self._atualizar_cartao(p, temas=temas, etiquetas=[t for t in p['etiquetas'] if t.casefold() not in {x.casefold() for x in temas}])
+            if p['grifo'] == self.com_temas:           # or the old text of the field would be saved again on leaving it
+                self.temas.setText(', '.join(temas))
+        self.mostrar_temas()
+
+    def tema_da_lista(self):
+        """The same theme for everything in the list: search first, then give the theme to what was found."""
+        self.gravar_nota()
+        itens = self.lista.passagens()
+        texto, sim = QInputDialog.getItem(self, tr('Theme for the whole list'), trn('Theme for the {n} highlight of the list:', 'Theme for the {n} highlights of the list:', len(itens)),
+                                          [t for t, _ in self.conhecidos()], -1, True)
+        temas = H.temas_digitados(texto, [t for t, _ in self.conhecidos()]) if sim else []
+        antes = [(self.achar(p['grifo']), list(p['temas'])) for p in itens]
+        novos = [(p, velhos+[t for t in temas if t.casefold() not in {x.casefold() for x in H.temas_de(p)}]) for p, velhos in antes]
+        novos = [(p, t) for (p, t), (_, velhos) in zip(novos, antes) if t != velhos]
+        if novos:
+            self.definir_temas(novos)
+            self.mostrar_detalhes()
+
+            def desfazer():
+                mudados = {p['grifo'] for p, _ in novos}
+                self.definir_temas([(self.achar(p['grifo']), t) for p, t in antes if p['grifo'] in mudados and self.achar(p['grifo'])])
+                self.aplicar()
+            self.janela.recado.mostrar(trn('Theme given to {n} highlight.', 'Theme given to {n} highlights.', len(novos)), tr('Undo'), desfazer)
+
+    def alternar_tema(self, tema, sim):
+        p = self.achar((self.lista.passagem() or {}).get('grifo'))
+        if p:
+            self.definir_temas([(p, [t for t in p['temas'] if t != tema]+([tema] if sim else []))])
+            self.mostrar_detalhes()
 
     def gravar_nota(self):
+        self.gravar_temas()
         self.espera_nota.stop()
         p = self.editando is not None and self.achar(self.editando)
         texto = self.nota.toPlainText().strip()
@@ -264,11 +384,9 @@ class PainelGrifos(QWidget):
             ident = H.guardar(self.janela.passagem_do_leitor(), self.leitor.caixas_selecionadas(), cor, self.janela.banco)
             self.leitor.limpar_selecao()
             self.janela.painel.selecao.paleta.usar(cor)
-            for ponto in self.cores.values():             # a filter in use must not hide what has just been marked
-                if ponto.cor != cor and ponto.isChecked():
-                    ponto.setChecked(False)
-            if self.campo.text():
-                self.campo.clear()
+            if self.campo.text() or self.tema.currentData() or self.so_novos.isChecked() or any(x.isChecked() for x in self.cores.values()):
+                self.gravar_nota()
+                self.limpar_filtros()
             self.carregar(ident)
             self.leitor.marcar_grifo(ident)
             if self.janela.abas.currentWidget() is not self or not self.janela.abas.isVisible():
@@ -290,7 +408,7 @@ class PainelGrifos(QWidget):
             restantes = [i for i in ids if i != p['grifo']]
             vizinho = restantes[min(ids.index(p['grifo']), len(restantes)-1)] if p['grifo'] in ids and restantes else None
             linhas = H.remover(p['grifo'], self.janela.banco)
-            self.editando = None
+            self.editando = self.com_temas = None
             self.carregar(vizinho)
 
             def desfazer():
@@ -331,9 +449,8 @@ class PainelGrifos(QWidget):
         else:
             self.mostrar()
             if not any(x['grifo'] == p['grifo'] for x in self.lista.passagens()):
-                self.campo.clear()
-                for ponto in self.cores.values():
-                    ponto.setChecked(False)
+                self.gravar_nota()
+                self.limpar_filtros()
             self.aplicar(p['grifo'])
             self.nota.setFocus()
 
@@ -369,5 +486,17 @@ class PainelGrifos(QWidget):
         menu.addSeparator()
         menu.addAction(tr('Add to basket'), self.levar_para_cesta)
         menu.addAction(tr('Remove'), self.remover).setEnabled(not p['zotero'])
+        menu.addSeparator()
+        sub = menu.addMenu(tr('Themes'))
+        for tema, _ in self.conhecidos():
+            a = sub.addAction(tema.replace('&', '&&'))
+            a.setCheckable(True)
+            a.setChecked(tema in H.temas_de(p))
+            a.setEnabled(tema not in p['etiquetas'])
+            a.triggered.connect(lambda sim, t=tema: self.alternar_tema(t, sim))
+        sub.addAction(tr('New theme…'), self.temas.setFocus)
+        n = len(self.lista.passagens())
+        if n > 1:
+            menu.addAction(trn('Theme for the {n} highlight of the list…', 'Theme for the {n} highlights of the list…', n), self.tema_da_lista)
         menu.exec(self.lista.viewport().mapToGlobal(ponto))
         menu.deleteLater()

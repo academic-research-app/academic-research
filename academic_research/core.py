@@ -61,8 +61,8 @@ def iniciar(banco=BANCO):
         CREATE TABLE IF NOT EXISTS retiradas(chave TEXT PRIMARY KEY, id INTEGER, ficha TEXT);
         CREATE TABLE IF NOT EXISTS reconhecidas(chave TEXT, pdf_pag INTEGER, tamanho INTEGER, linhas TEXT, PRIMARY KEY(chave,pdf_pag));
         ''')
-        from .highlights import TABELA                         # it uses this module
-        c.executescript(TABELA)
+        from .highlights import preparar                       # it uses this module
+        preparar(c)
         if 'ordem' not in {r[1] for r in c.execute('PRAGMA table_info(cesta)')}:
             # The old version accepted only one passage per page; rebuilds the table without losing anything.
             c.executescript('''
@@ -516,7 +516,7 @@ def ordenar_cesta(idents, banco=BANCO):
 
 
 def parafrases_lidas(banco=BANCO):
-    """The paraphrases that the author compared with the page and approved."""
+    """The sentences that the author read and approved: paraphrases, and passages that may stay without quotation marks."""
     with conectar(banco) as c:
         return {r[0] for r in c.execute('SELECT marca FROM lidas')}
 

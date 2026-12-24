@@ -40,6 +40,7 @@ que você já fez no Zotero. O arquivo PDF não é alterado.
 **Confere as citações do seu manuscrito.** Lê os seus arquivos `.tex`, procura cada citação direta no PDF citado e
 mostra quais conferem, quais indicam a página errada e quais diferem do original, palavra por palavra. Confira o texto todo,
 um capítulo ou uma obra citada, e alterne entre os seus artigos e a sua tese quando precisar. As paráfrases aparecem ao lado da página citada, para você julgar.
+Ele também acha frases com as palavras de um PDF que ficaram sem aspas, e revisa o seu arquivo `.bib`: dados que faltam, erros e obras repetidas.
 
 ![O manuscrito em uso, os filtros por seção e por obra, a situação de cada citação e as diferenças para o PDF](docs/images/pt-BR/check.png)
 

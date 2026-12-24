@@ -430,7 +430,8 @@ class CartaoDelegate(QStyledItemDelegate):
         self.guardados.clear()
 
     def _corpo(self, p, aberto, largura):
-        chave = (p.get('marcado') or p['trecho'], p.get('anotacao'), aberto, largura)
+        temas = ' · '.join([*p.get('temas', ()), *p.get('etiquetas', ())])
+        chave = (p.get('marcado') or p['trecho'], p.get('anotacao'), temas, aberto, largura)
         doc = self.guardados.get(chave)
         if doc is None:
             texto = p.get('marcado') or p['trecho']
@@ -440,6 +441,8 @@ class CartaoDelegate(QStyledItemDelegate):
             if p.get('anotacao'):
                 corpo += (f'<div style="margin-top:5px;color:{DESTAQUE_ESCURO}"><b>{tr("Note")}:</b> '
                           + html.escape(p['anotacao']).replace('\n', '<br>')+'</div>')
+            if temas:
+                corpo += f'<div style="margin-top:5px;color:{SUAVE}"><b>{tr("Themes")}:</b> {html.escape(temas)}</div>'
             doc = QTextDocument()
             doc.setDocumentMargin(0)
             doc.setDefaultFont(self.lista.font())
@@ -505,6 +508,8 @@ class CartaoDelegate(QStyledItemDelegate):
             partes.append(tr('words far apart'))
         if p.get('zotero'):
             partes.append('Zotero')
+        if p.get('usado'):
+            partes.insert(0, tr('✓ In your text'))
         tinta.setPen(QColor(SUAVE))
         tinta.drawText(QRectF(x, y, larg, medida.height()+2), Qt.AlignVCenter | Qt.AlignLeft,
                        medida.elidedText(' · '.join(partes), Qt.ElideRight, larg))

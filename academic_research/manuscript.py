@@ -5,6 +5,8 @@ from bisect import bisect_right
 from collections import Counter
 from pathlib import Path
 
+from . import core as N
+
 CITA = re.compile(r'\\(?:footcite|cite|parencite|autocite|textcite|smartcite|supercite|footfullcite|fullcite|citep|citet|citealp|citealt)\*?'
                   r'((?:\[(?:[^\[\]{}]|\{[^{}]*\}|\[[^\]]*\])*\]){0,2})\{([^{}]+)\}')
 CHAVES = re.compile(r'\\[a-zA-Z]*cite[a-zA-Z]*\*?(?:\[(?:[^\[\]{}]|\{[^{}]*\}|\[[^\]]*\])*\])*\{([^{}]+)\}')
@@ -270,6 +272,10 @@ class Manuscrito:
         """All the keys cited, with any citation command."""
         return {k.strip() for a in self.arquivos for nomes in CHAVES.findall(self.textos[a]) for k in nomes.split(',') if k.strip()}
 
+    def palavras(self):
+        """The words of the whole text, without accents or punctuation, to find out what is already in it."""
+        return N.normalizar(' '.join(limpar_tex(self.textos[a]) for a in self.arquivos))
+
     # ---------- title and bibliography ----------
     def _do_documento(self, raiz):
         return '\n'.join(self.textos[a] for a in dict.fromkeys(a for a, _, _ in self.percursos[raiz]))
@@ -306,7 +312,8 @@ def ler(pasta):
     """What the window needs to know about the manuscript, read at once."""
     m = Manuscrito(pasta)
     return {'nome': m.nome(), 'nivel': m.nivel, 'capitulos': m.capitulos, 'citacoes': m.citacoes(), 'parafrases': m.citacoes(True), 'notas': m.notas(),
-            'arquivos': len(m.arquivos), 'bibs': m.bibs()}
+            'arquivos': len(m.arquivos), 'bibs': m.bibs(), 'chaves': m.chaves(), 'texto': m.palavras(),
+            'versao': hash(tuple(m.textos[a] for a in m.arquivos))}
 
 
 def recortar(citacoes, capitulo=None, obra=None):

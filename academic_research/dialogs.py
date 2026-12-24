@@ -1,12 +1,13 @@
 """Dialogs: saving to the .bib file, export, synonyms, page numbering, choice of works and preferences."""
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QColor, QFontDatabase
 from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLineEdit, QListWidget,
-    QListWidgetItem, QMessageBox, QCheckBox, QPlainTextEdit, QTabWidget, QTextBrowser, QVBoxLayout)
+    QHeaderView, QListWidgetItem, QMessageBox, QCheckBox, QPlainTextEdit, QTabWidget, QTextBrowser, QTreeWidget, QTreeWidgetItem, QVBoxLayout)
 
 from . import bibtex as B
+from . import bib_review as BR
 from . import indexer as A
 from . import settings as S
 from . import tex as T
@@ -116,6 +117,79 @@ class DialogoRelatorio(Dialogo):
     def salvar(self):
         if salvar_texto(self, self.texto, tr('check-report')+'.md'):
             self.accept()
+
+
+class DialogoRevisaoBib(Dialogo):
+    """What is wrong or missing in the .bib file. It is corrected in the editor; on coming back, the list is made again."""
+    def __init__(self, janela):
+        super().__init__(janela, tr('Review of the .bib file'), 820, 600)
+        self.revisao = None
+        self.resumo = C.rotulo('', quebra=True)
+        self.lay.addWidget(self.resumo)
+        self.lista = QTreeWidget()
+        self.lista.setAccessibleName(tr('Review of the .bib file'))
+        self.lista.setRootIsDecorated(False)
+        self.lista.setUniformRowHeights(True)
+        self.lista.setHeaderLabels([tr('Status'), tr('Work'), tr('What to look at')])
+        self.lista.setColumnWidth(0, 126)
+        self.lista.setColumnWidth(1, 270)
+        self.lista.header().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.lista.currentItemChanged.connect(lambda *_: self.mostrar())
+        self.lista.itemDoubleClicked.connect(lambda *_: janela.proteger(self.editar))
+        self.lay.addWidget(self.lista, 1)
+        self.detalhe = C.rotulo('', quebra=True)
+        self.detalhe.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.detalhe.setMinimumHeight(62)
+        self.detalhe.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        self.lay.addWidget(self.detalhe)
+        self.lay.addWidget(C.rotulo(tr('Your .bib file is not changed here. Correct it in the editor and come back: the list is made again.'), 'suave', True))
+        linha = self.rodape(tr('Open in the editor'), self.editar, tr('Close'))
+        self.bt_salvar = C.botao(tr('Save to file…'), lambda: janela.proteger(self.salvar))
+        self.bt_salvar.setAutoDefault(False)
+        linha.insertWidget(0, self.bt_salvar)
+        self.preencher()
+
+    def preencher(self):
+        citadas = (self.janela.leitura or {}).get('chaves')
+        revisao = BR.revisar(E.bibs(), citadas, self.janela.obras)
+        if revisao == self.revisao:
+            return
+        self.revisao, linha = revisao, max(0, self.lista.indexOfTopLevelItem(self.lista.currentItem()))
+        self.resumo.setText(BR.resumo(revisao))
+        self.lista.clear()
+        for i in revisao['itens']:
+            item = QTreeWidgetItem([i['rotulo'], i['nome'], i['explica']])
+            item.setForeground(0, QColor({'erro': C.AVISO, 'aviso': C.DESTAQUE}.get(i['nivel'], C.SUAVE)))
+            item.setToolTip(1, i['chave'])
+            item.setToolTip(2, i['explica'])
+            self.lista.addTopLevelItem(item)
+        if self.lista.topLevelItemCount():
+            self.lista.setCurrentItem(self.lista.topLevelItem(min(linha, self.lista.topLevelItemCount()-1)))
+        self.bt_salvar.setEnabled(bool(revisao['itens']))
+        self.mostrar()
+
+    def atual(self):
+        n = self.lista.indexOfTopLevelItem(self.lista.currentItem()) if self.lista.currentItem() else -1
+        return self.revisao['itens'][n] if n >= 0 else None
+
+    def mostrar(self):
+        i = self.atual()
+        onde = i and i['linha'] and f"{Path(i['caminho']).name}, {tr('line {n}').format(n=i['linha'])}"
+        self.detalhe.setText('\n'.join(filter(None, (' · '.join(filter(None, (i['chave'], onde))), i['explica']))) if i else '')
+        self.bt_principal.setEnabled(bool(onde))
+
+    def editar(self):
+        i = self.atual()
+        if i and i['linha']:
+            V.abrir(i['caminho'], i['linha'])
+
+    def salvar(self):
+        salvar_texto(self, BR.relatorio(self.revisao, self.janela.nome_manuscrito()), tr('bib-review')+'.md')
+
+    def changeEvent(self, evento):
+        super().changeEvent(evento)
+        if evento.type() == QEvent.ActivationChange and self.isActiveWindow() and self.revisao:
+            self.janela.proteger(self.preencher)
 
 
 def salvar_texto(dialogo, texto, sugestao):

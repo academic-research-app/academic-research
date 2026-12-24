@@ -82,7 +82,7 @@ class Copias(unittest.TestCase):
         with N.conectar(novo) as c:
             c.execute("INSERT INTO obras(id,chave,titulo) VALUES(1,'ZZZ','Chegou antes')")
         r = K.restaurar(copia, novo)
-        self.assertEqual(r, {'grifos': 1, 'cesta': 2, 'paginas': 1, 'fichas': 1, 'lidas': 1})
+        self.assertEqual(r, {'grifos': 1, 'cesta': 2, 'paginas': 1, 'fichas': 1, 'lidas': 1, 'temas': 0})
         cesta, grifos = self.mudar_tudo(novo)
         self.assertEqual((cesta, [g[:5] for g in grifos]), (antes[0], [g[:5] for g in antes[1]]))
         self.assertNotIn(1, [i['obra']['id'] for i in N.cesta(novo)])
@@ -91,6 +91,26 @@ class Copias(unittest.TestCase):
         self.assertEqual(json.loads(volta['ficha']), {'editora': 'Editora Um'})
         self.assertEqual(N.faixas_da_obra(volta['id'], novo), [(1, 2, 40), (3, 5, 60)])
         self.assertEqual({i['obra']['id'] for i in N.cesta(novo)}, {volta['id']})
+
+    def test_temas_voltam_e_uma_copia_antiga_continua_boa(self):
+        self.encher()
+        ident = H.listar(self.banco)[0]['grifo']
+        H.definir_temas(ident, ['método'], self.banco)
+        with N.conectar(self.banco) as c:
+            c.execute("INSERT INTO temas_zotero VALUES('Z9','[\"ética\"]')")
+        copia = K.abrir(K.guardar(self.banco))
+        self.assertEqual((copia['highlights'][0]['themes'], copia['zotero_themes']), (['método'], {'Z9': ['ética']}))
+        H.definir_temas(ident, [], self.banco)
+        K.restaurar(copia, self.banco)                 # the highlight is still there, but had lost its theme
+        self.assertEqual(H.listar(self.banco)[0]['temas'], ['método'])
+        H.definir_temas(ident, ['outro'], self.banco)
+        K.restaurar(copia, self.banco)
+        self.assertEqual(H.listar(self.banco)[0]['temas'], ['outro'])
+        del copia['zotero_themes'], copia['highlights'][0]['themes']                                     # as version 1.4 wrote it
+        antiga = K.abrir(K.gravar(self.pasta/'antiga.json', copia))
+        novo = self.pasta/'outra'/'library.sqlite3'
+        N.iniciar(novo)
+        self.assertEqual((K.restaurar(antiga, novo)['grifos'], H.listar(novo)[0]['temas']), (1, []))
 
     def test_listas_de_texto_voltam_so_para_uma_biblioteca_vazia(self):
         self.encher()

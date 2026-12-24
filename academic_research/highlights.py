@@ -37,7 +37,18 @@ def cor_proxima(cor):
 # ---------- database ----------
 TABELA = '''CREATE TABLE IF NOT EXISTS grifos(id INTEGER PRIMARY KEY, obra_id INTEGER, pdf_pag INTEGER, pdf_fim INTEGER,
   caixas TEXT, texto TEXT, cor TEXT, anotacao TEXT DEFAULT '', tipo TEXT DEFAULT '', criado TEXT, zotero TEXT UNIQUE, bruto TEXT, obra TEXT);
-CREATE INDEX IF NOT EXISTS ix_grifos_obra ON grifos(obra_id);'''
+CREATE INDEX IF NOT EXISTS ix_grifos_obra ON grifos(obra_id);
+CREATE TABLE IF NOT EXISTS temas_zotero(zotero TEXT PRIMARY KEY, temas TEXT);'''
+
+
+def preparar(c):
+    """The themes of the user are in “temas”; the tags given in Zotero, in “etiquetas”. The themes of a highlight from Zotero have their
+    own table: they wait there if it has not arrived yet, or if it goes away and comes back."""
+    c.executescript(TABELA)
+    colunas = {r[1] for r in c.execute('PRAGMA table_info(grifos)')}
+    for coluna in ('temas', 'etiquetas'):
+        if coluna not in colunas:
+            c.execute(f"ALTER TABLE grifos ADD COLUMN {coluna} TEXT DEFAULT ''")
 
 
 def listar(banco=None, obra_id=None):
@@ -45,6 +56,7 @@ def listar(banco=None, obra_id=None):
     with N.conectar(banco or N.BANCO) as c:
         linhas = [dict(r) for r in c.execute('SELECT * FROM grifos'+(' WHERE obra_id=?' if obra_id is not None else ''), (obra_id,) if obra_id is not None else ())]
         obras = {r['id']: dict(r) for r in c.execute('SELECT * FROM obras WHERE id IN (SELECT obra_id FROM grifos)')}
+        do_zotero = dict(map(tuple, c.execute('SELECT zotero,temas FROM temas_zotero')))
     numeros, saida = {}, []
     for g in linhas:
         obra = obras.get(g['obra_id']) or json.loads(g['obra'])
@@ -54,6 +66,8 @@ def listar(banco=None, obra_id=None):
         p = {'grifo': g['id'], 'obra': obra, 'pdf_pag': g['pdf_pag'], 'pdf_fim': g['pdf_fim'], 'trecho': g['texto'], 'cor': g['cor'], 'anotacao': g['anotacao'] or '',
              'tipo': g['tipo'] or '', 'criado': g['criado'] or '', 'zotero': bool(g['zotero']), 'caixas': {int(k): v for k, v in json.loads(g['caixas']).items()}}
         p['impressa'] = impressa(p, numeros[obra['id']])
+        p['temas'] = json.loads((do_zotero.get(g['zotero']) if g['zotero'] else g['temas']) or '[]')
+        p['etiquetas'] = [t for t in json.loads(g['etiquetas'] or '[]') if t.casefold() not in {x.casefold() for x in p['temas']}]
         saida.append(p)
     return sorted(saida, key=lambda p: (N.normalizar(p['obra'].get('titulo') or ''), p['obra']['id'], p['pdf_pag'], topo(p)))
 
@@ -106,6 +120,52 @@ def editar(ident, campo, valor, banco=None):
         c.execute(f'UPDATE grifos SET {campo}=? WHERE id=? AND zotero IS NULL', (valor, ident))
 
 
+# ---------- themes ----------
+def temas_de(p):
+    """All the themes of a highlight: those written here and the tags it has in Zotero."""
+    return [*p.get('temas', ()), *p.get('etiquetas', ())]
+
+
+def temas_digitados(texto, conhecidos=()):
+    """“free will, Ethics” in a list, without repetitions. A theme already in use keeps the way it was written the first time."""
+    escrita, saida = {t.casefold(): t for t in reversed(list(conhecidos))}, {}
+    for t in re.split(r'[,;\n]', texto):
+        t = ' '.join(t.split()).lstrip('#').strip()
+        if t:
+            saida.setdefault(t.casefold(), escrita.get(t.casefold(), t))
+    return list(saida.values())
+
+
+def definir_temas(ident, temas, banco=None):
+    """Zotero highlights may also have themes: they are kept here, and nothing is written in Zotero."""
+    valor = json.dumps(temas, ensure_ascii=False) if temas else ''
+    with N.conectar(banco or N.BANCO) as c:
+        r = c.execute('SELECT zotero FROM grifos WHERE id=?', (ident,)).fetchone()
+        if r and r[0] and valor:
+            c.execute('INSERT OR REPLACE INTO temas_zotero VALUES(?,?)', (r[0], valor))
+        elif r and r[0]:
+            c.execute('DELETE FROM temas_zotero WHERE zotero=?', (r[0],))
+        else:
+            c.execute('UPDATE grifos SET temas=? WHERE id=?', (valor, ident))
+
+
+# ---------- use in the manuscript ----------
+SEGUIDAS = 7
+
+
+class NoTexto:
+    """Tells whether a passage is already in the manuscript: seven words in a row are enough, or all of them in a shorter one."""
+    def __init__(self, texto):
+        self.texto, palavras = f' {texto} ', texto.split()
+        self.sequencias = {tuple(palavras[i:i+SEGUIDAS]) for i in range(len(palavras)-SEGUIDAS+1)}
+
+    def tem(self, trecho):
+        palavras = N.normalizar(trecho).split()
+        if len(palavras) < SEGUIDAS:
+            return len(palavras) > 3 and f" {' '.join(palavras)} " in self.texto
+        return any(tuple(palavras[i:i+SEGUIDAS]) in self.sequencias for i in range(len(palavras)-SEGUIDAS+1))
+
+
 def remover(ident, banco=None):
     """Removes and returns the row, so that it can be undone. Those of Zotero stay."""
     with N.conectar(banco or N.BANCO) as c:
@@ -121,7 +181,7 @@ def devolver(linhas, banco=None):
 
 
 def filtrar(lista, texto='', cores=(), obra_id=None):
-    """Highlights with all the typed words, in the passage, in the note or in the data of the work. Inflections also count."""
+    """Highlights with all the typed words, in the passage, in the note, in the themes or in the data of the work. Inflections also count."""
     alvos = [(a, set(P.radicais(a))) for a in N.normalizar(texto).split()]
     saida = []
     for p in lista:
@@ -130,7 +190,7 @@ def filtrar(lista, texto='', cores=(), obra_id=None):
         if alvos:
             o = p['obra']
             if 'procura' not in p:
-                tudo = ' '.join(filter(None, (p['trecho'], p['anotacao'], o.get('titulo'), o.get('autor'))))
+                tudo = ' '.join(filter(None, (p['trecho'], p['anotacao'], *temas_de(p), o.get('titulo'), o.get('autor'))))
                 p['procura'] = N.normalizar(tudo), {r for i in {None, o.get('idioma')} for r in P.radicais(tudo, i)}
             escrito, radicais = p['procura']
             if not all(a in escrito or rs and rs <= radicais for a, rs in alvos):
@@ -150,16 +210,24 @@ def do_zotero(z):
                            'AND a.parentItemID NOT IN (SELECT itemID FROM deletedItems) ORDER BY a.sortIndex').fetchall()
     except sqlite3.OperationalError:                   # a database from before Zotero 6 has no annotations
         return saida
+    etiquetas = {}
+    try:
+        for chave, nome in z.execute('SELECT i.key, t.name FROM itemTags x JOIN tags t ON t.tagID=x.tagID JOIN items i ON i.itemID=x.itemID '
+                                     'JOIN itemAnnotations a ON a.itemID=x.itemID ORDER BY t.name'):
+            etiquetas.setdefault(chave, []).append(nome)
+    except sqlite3.OperationalError:
+        pass
     for pdf, chave, tipo, texto, comentario, cor, posicao, criado in linhas:
         saida.setdefault(pdf, []).append({'zotero': chave, 'texto': ' '.join(texto.split()), 'anotacao': (comentario or '').strip(), 'cor': cor or PADRAO,
-                                          'tipo': 'sublinhado' if tipo == 5 else '', 'bruto': posicao, 'criado': criado})
+                                          'tipo': 'sublinhado' if tipo == 5 else '', 'bruto': posicao, 'criado': criado,
+                                          'etiquetas': json.dumps(etiquetas[chave], ensure_ascii=False) if chave in etiquetas else ''})
     return saida
 
 
 def marca_do_zotero(banco=None):
     """Changes whenever something from Zotero changes here."""
     with N.conectar(banco or N.BANCO) as c:
-        return sorted(map(tuple, c.execute('SELECT zotero,cor,texto,anotacao,bruto FROM grifos WHERE zotero IS NOT NULL')))
+        return sorted(map(tuple, c.execute('SELECT zotero,cor,texto,anotacao,bruto,etiquetas FROM grifos WHERE zotero IS NOT NULL')))
 
 
 def folhas(arquivo):
@@ -207,7 +275,7 @@ def trazer_do_zotero(z, c, anexos):
         for g in grifos:
             vistos.add(g['zotero'])
             velho = guardados.get(g['zotero'])
-            if velho and velho['obra_id'] == obra['id'] and all((velho[k] or '') == g[k] for k in ('texto', 'anotacao', 'cor', 'tipo', 'bruto')):
+            if velho and velho['obra_id'] == obra['id'] and all((velho[k] or '') == g[k] for k in ('texto', 'anotacao', 'cor', 'tipo', 'bruto', 'etiquetas')):
                 continue
             try:
                 paginas = folhas(obra['arquivo']) if paginas is None else paginas

@@ -101,8 +101,9 @@ choose('Relationships', '2')
 shot('search')
 select(['A', 'large', 'study'], ['at', '79%'])
 shot('selection')
-# Highlights, with a note in the interface language as the third argument.
-notes = sys.argv[3:] or ['Compare with the rates before the pandemic.']
+# Highlights, with a note in the interface language as the third argument and the themes as the next ones.
+note = sys.argv[3] if len(sys.argv) > 3 else 'Compare with the rates before the pandemic.'
+themes = iter(sys.argv[4:] or ['burnout', 'burnout, pandemic', 'method'])
 for query, title, page, first, last, color in (
         ('burnout healthcare', 'Relationships', '2', ['that', 'nearly', 'three'], ['burnout', '(16).'], '#5fb236'),
         ('burnout healthcare', 'Relationships', '2', ['A', 'large', 'study'], ['at', '79%'], '#ffd400'),
@@ -113,6 +114,8 @@ for query, title, page, first, last, color in (
     wait()
     select(first, last)
     w.grifos.grifar(color)
+    w.grifos.temas.setText(next(themes))
+    w.grifos.gravar_temas()
     if color == '#ffd400':
         marked = w.leitor.grifo_atual
 w.mostrar_aba(1)
@@ -121,7 +124,7 @@ w.grifos.lista.setCurrentRow(next(i for i, p in enumerate(w.grifos.lista.passage
 wait()
 w.grifos.lista.setCurrentRow(next(i for i, p in enumerate(w.grifos.lista.passagens()) if p['grifo'] == marked))
 wait(5)
-w.grifos.nota.setPlainText(notes[0])
+w.grifos.nota.setPlainText(note)
 shot('highlights')
 w.mostrar_aba(0)
 for query, title, page in (('burnout healthcare', 'Relationships', '2'), ('burnout definition', 'Harmonized', '99'), ('limitation questionnaire', 'Occupational', '13')):
@@ -141,18 +144,19 @@ w.conferir_livro()
 wait()
 w.quadro_livro.setCurrentItem(w.quadro_livro.topLevelItem(1))
 shot('check')
-w.mudar_tipo(True)
-w.conferir_livro()
-wait()
-w.quadro_livro.setCurrentItem(w.quadro_livro.topLevelItem(0))
-shot('paraphrases')
+for kind, name in (('parafrases', 'paraphrases'), ('sem_aspas', 'unquoted')):
+    w.mudar_tipo(kind)
+    w.conferir_livro()
+    wait()
+    w.quadro_livro.setCurrentItem(w.quadro_livro.topLevelItem(0))
+    shot(name)
 dialog('sources', lambda: D.DialogoFontes(w).exec())
 dialog('preferences', lambda: D.DialogoPreferencias(w).exec())
 new = [o for o in w.obras if not E.situacao(o, w.registros())['existe']]
 if new:
     dialog('bibliography', lambda: w.adicionar_obras_ao_bib(new[:1]), (1100, 800))
 w.mostrar_aba(3)
-w.mudar_tipo(False)
+w.mudar_tipo('citacoes')
 w.quadro_livro.setCurrentItem(w.quadro_livro.topLevelItem(0))
 w.conferir_livro()
 wait()

@@ -103,6 +103,19 @@ The basket is for the passages that go into the text; the highlights are your re
 Highlights and underlines made in Zotero appear in the same list, marked **Zotero**, and follow what you do there. They can be searched, copied and sent to the basket;
 to change them, use Zotero.
 
+### Themes
+
+Write one or more themes below the list, separated by commas, as in `method, memory`. The menu above the list then shows only the highlights of a theme, from all the works,
+or those still without one. The search also finds themes, and **Export** includes them.
+
+To give the same theme to many highlights, search first, click any of them with the right button and choose **Theme for the … highlights of the list…**. Highlights from
+Zotero may also have themes: they are kept in this application, and Zotero is not changed. The tags they already have there appear as themes too.
+
+### What is already in your text
+
+A highlight that you have already quoted in the manuscript shows **✓ In your text**, as do the passages of the basket. **Not in my text yet** hides them and leaves only what you have
+not used. The original words are what counts: a translation or a paraphrase is not recognized.
+
 ## Copy
 
 When you release the mouse, a small bar shows the options. With the keyboard:
@@ -146,6 +159,19 @@ At the top right, a label shows the situation of the open work:
 
 The file changes only when you confirm. A copy is kept first, in `~/.local/share/academic-research/bib-backups/`. The entry goes to the end, and
 nothing that already exists is touched. **Undo** restores the file, as long as you have not edited it since.
+
+### Review of the file
+
+**Review .bib…**, in the **Check** tab, or **Review the .bib file…** in the menu, goes through the whole file:
+
+- **Mistake:** names separated by `;`, a year that is not a number, a wrong ISBN, a DOI written as an address, a sign that stops LaTeX;
+- **Not in .bib** and **Repeated key:** what would come out wrong in the printed text;
+- **Incomplete:** cited works without publisher, place, year or journal. If your library knows it, the answer is shown;
+- **Repeated work:** two entries for the same edition;
+- **Never cited:** only for your information. They are not printed.
+
+Nothing is changed in the file. Double-click an item to open it in the editor at the right line; when you come back, the list is made again. What each type of work needs
+depends on the style you use: take **Incomplete** as a reminder.
 
 ### Reference data
 
@@ -233,6 +259,22 @@ lists other pages of the same work that use the same words. Click any of them to
 
 These are only clues, because a good paraphrase changes the words. The decision is yours: read the page and click **I read it: the page supports my sentence**.
 The application remembers it until you change the sentence or the page.
+
+### Without quotation marks
+
+**No quotes** looks for the opposite: sentences of yours with eight or more words in a row equal to a PDF of the library, but without quotation marks, usually left behind while
+taking notes. Text in quotation marks, blocks, epigraphs and footnotes are left out. Click **Search**; it takes a few seconds.
+
+| Status | What it means |
+|---|---|
+| **No quotes** | The paragraph cites the work, but the reader cannot tell that these words are not yours |
+| **Not cited** | The paragraph cites another work, or none. The same words may come from an older source: look before correcting |
+| **Accepted** | You said that it is fine: a common expression, the title of a law, a definition everyone uses |
+
+![A sentence with the words of the cited article and no quotation marks, and the same words marked on the page](images/en/unquoted.png)
+
+Correct the text in the editor and come back: the search is repeated by itself. It compares only with the PDFs of your library, on your computer. It does not find
+translations or sentences with the words changed, and does not replace the similarity check of a university or journal. If a PDF of your own manuscript is in the library, it is left out.
 
 ### One quotation
 

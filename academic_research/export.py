@@ -290,6 +290,9 @@ def gerar(itens, bib=None, banco=None, cabecalho=tr('Basket'), **opcoes):
         trechos.append(T.citar(item['trecho'], nota, vocabulario=vocabulario, **opcoes))
         md.extend([f"## {obra.get('titulo', '')}", '', N.P.referencia(obra, pagina or '?'),
                    tr('PDF: page {n} · Key: {key}').format(n=item['pdf_pag'], key=chave), '', '> ' + item['trecho'].replace('\n', '\n> '), ''])
+        temas = [*item.get('temas', ()), *item.get('etiquetas', ())]
+        if temas:
+            md.extend([tr('Themes')+': '+', '.join(temas), ''])
         if item.get('anotacao'):
             md.extend([tr('Note')+': ' + item['anotacao'], ''])
         md.extend(['`' + nota + '`', ''])

@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QColor, QPalette, QStandardItem, QStandardItemModel
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QMessageBox
 
 from academic_research import checking as L
@@ -654,6 +655,19 @@ class ConferirLivro(ComDialogo):
         self.w.recado.mostrar('x')
         self.esperar()
         self.assertEqual(self.bib.read_text(), self.BIB)
+
+    def test_ficha_fechada_nao_desenha_mais_a_pagina(self):
+        folhas = []
+
+        def fechar(d):
+            folhas.append(d.folha)
+            d.folha.espera.start()                       # as a resize does
+            d.reject()
+        self.dialogo(lambda: self.w.adicionar_obras_ao_bib([self.w.obras[1]]), fechar)
+        self.assertFalse(folhas[0].espera.isActive())
+        with patch.object(self.w, 'executar') as executar:
+            QTest.qWait(200)
+        executar.assert_not_called()
 
     def test_exportacao_nao_grava_por_cima_de_nenhum_manuscrito(self):
         pasta = self.outro_manuscrito()
