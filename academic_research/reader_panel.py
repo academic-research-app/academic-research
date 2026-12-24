@@ -40,7 +40,7 @@ class PainelLeitor(QWidget):
         topo.addWidget(self.ficha_bib)
         lay.addLayout(topo)
 
-        barra = QHBoxLayout()
+        barra = self.barra = QHBoxLayout()
         barra.setSpacing(4)
         self.bt_sumario = C.botao(tr('Contents'), self.mostrar_sumario, barra, 'sumario',
                                   tr('Chapters and sections of this document'), plano=True)
@@ -111,6 +111,16 @@ class PainelLeitor(QWidget):
         self._montar_sumario()
         self._mudou_zoom()
         self._habilitar(False)
+
+    def resizeEvent(self, evento):
+        """In a narrow window the two buttons with text keep only the icon (the tooltip says what they do), instead of being cut."""
+        super().resizeEvent(evento)
+        for modo in (Qt.ToolButtonTextBesideIcon, Qt.ToolButtonIconOnly):
+            for b in (self.bt_sumario, self.bt_neste):
+                b.setToolButtonStyle(modo)
+            self.barra.invalidate()
+            if self.barra.sizeHint().width() <= self.width():
+                break
 
     # ---------- state ----------
     def _habilitar(self, sim):

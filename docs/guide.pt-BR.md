@@ -13,6 +13,7 @@ O botão com os controles deslizantes, ou <kbd>Ctrl</kbd>+<kbd>,</kbd>.
 
 - **Bibliografia (.bib):** o arquivo do seu trabalho atual. Se você digitar um nome novo numa pasta que existe, um arquivo vazio é criado.
 - **Pasta do manuscrito:** onde estão os arquivos `.tex`. Deixe vazio se eles ficam junto do `.bib`. As subpastas entram.
+  Para passar de um manuscrito a outro, é mais fácil usar **Trocar** na aba [Conferir](#conferir), que muda os dois campos.
 - **Pasta de dados do Zotero:** descoberta sozinha. Mude só se você usa outra.
 - **Comando de citação:** escolha um ou escreva o seu, com `PAGE` e `KEY` nos lugares certos.
 - **Aspas:** <code>``…''</code> funciona em qualquer documento; as outras duas precisam do pacote `csquotes`.
@@ -97,14 +98,47 @@ Dá para copiar ou salvar. O aplicativo se recusa a gravar por cima dos arquivos
 
 ## Conferir
 
-- **Uma citação:** cole o trecho. O aplicativo mostra de que obra e página ele é, e o que está diferente do original.
-- **O manuscrito inteiro:** **Conferir todas as do meu manuscrito** compara cada citação direta dos seus `.tex` com os PDFs. O que pede atenção vem primeiro.
+**Meu manuscrito** compara as citações diretas do seu texto com os PDFs. **Uma citação** descobre de onde veio um trecho.
+Nada é alterado no seu texto.
+
+![Aba Conferir com um manuscrito e as diferenças achadas numa citação](images/pt-BR/check.png)
+
+### Meu manuscrito
+
+O quadro no alto mostra o manuscrito em uso. **Trocar** lista os últimos, e **Escolher outra pasta…** abre a pasta de qualquer outro artigo ou tese.
+O título, os capítulos e o `.bib` são lidos dos arquivos `.tex`; o aplicativo só pergunta se não achar o `.bib` ou se houver mais de um manuscrito na pasta.
+A escolha vale para o aplicativo todo: citações copiadas, acréscimos ao `.bib` e o filtro das obras que você cita.
+
+A lista mostra todas as citações diretas. Para conferir só uma parte, escolha um **capítulo** (uma seção, num artigo), uma **obra citada** ou os dois. O número entre
+parênteses é o de citações em cada um. O botão diz quantas serão comparadas; durante a conferência, ele vira **Parar**.
+
+| Situação | O que quer dizer |
+|---|---|
+| **Confere** | O texto está certo, e a página também, quando a citação traz uma |
+| **Texto confere** | O texto está certo; o PDF não mostra o número impresso, então confira a página você mesmo |
+| **Outra página** | O texto está certo, mas em outra página |
+| **Outra edição** | O texto está certo, mas o PDF não é da edição que está no seu `.bib` |
+| **Texto difere** | Há palavras diferentes, marcadas embaixo da lista |
+| **Não achei** | O texto não está no PDF da obra citada |
+| **Sem PDF**, **Traduzida**, **Curta demais** | Não deu para conferir; clique para ver o motivo |
+
+O que pede atenção vem primeiro. Clique numa citação para ver a comparação e abrir a página do PDF; <kbd>F3</kbd> vai para a próxima. Depois de corrigir o texto no seu
+editor, volte ao aplicativo: a lista já está em dia, e as citações que você mudou voltam para **A conferir**.
 
 Ele entende texto entre aspas, `\enquote` e os ambientes `quote`, `quotation` e `displayquote`, seguidos dos comandos de citação usuais do
 biblatex e do natbib. Paráfrases não são conferidas. Citações traduzidas ficam de fora quando a chamada diz `tradução nossa`, a não ser que a nota
 traga `Texto original: …`; aí o original é comparado.
 
-Não achar um trecho não prova que ele é falso: pode ser outra edição, outra tradução ou um PDF que é só imagem. Nada é alterado no seu texto.
+Os arquivos são lidos na ordem do documento principal, por `\input`, `\include`, `\subfile` e `\import`. As pastas chamadas `build`, `out`, `tmp`, `temp`, `old`,
+`backup`, `backups` ou `archive`, e as que começam com ponto ou sublinhado, são ignoradas. Se o manuscrito tem vários arquivos `.bib`, todos são lidos, e as entradas
+novas vão para o primeiro.
+
+### Uma citação
+
+Cole o trecho. O aplicativo mostra de que obra e página ele é, e o que está diferente do original. O botão ao lado de **Conferir** diz onde procurar: em todo o
+acervo, na obra aberta, nas obras que você cita ou em obras escolhidas a dedo.
+
+Não achar um trecho não prova que ele é falso: pode ser outra edição, outra tradução ou um PDF que é só imagem.
 
 ## Acervo
 

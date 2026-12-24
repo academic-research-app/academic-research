@@ -1,22 +1,25 @@
 #!/usr/bin/env python3
 """The Academic Research window. All processing is local."""
+import json
 import logging
 import os
 import shutil
 import sys
 import uuid
+from collections import Counter
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QRunnable, QSettings, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QRunnable, QSettings, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QCompleter, QFormLayout,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QCompleter, QFileDialog, QFormLayout,
     QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLineEdit, QMainWindow, QMenu, QMessageBox,
     QPlainTextEdit, QProgressBar, QSpinBox, QSplitter, QStackedWidget, QTabWidget, QTextBrowser, QToolButton,
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QWidgetAction, QButtonGroup)
 
 from . import indexer as A
 from . import widgets as C
-from . import manuscript as L
+from . import checking as L
+from . import manuscript as M
 from . import dialogs as D
 from . import export as E
 from . import core as N
@@ -42,6 +45,10 @@ def criar_atalho(pasta=None, comando=None):
     caminho = pasta/'academic-research.desktop'
     caminho.write_text(texto, encoding='utf-8')
     return caminho
+
+
+def curto(texto, tamanho=42):
+    return texto if len(texto) < tamanho else texto[:tamanho-2].rstrip()+'…'
 
 
 def identidade_aplicativo(app):
@@ -104,7 +111,6 @@ class Janela(QMainWindow):
         config.parent.mkdir(parents=True, exist_ok=True)
         self.config = QSettings(str(config), QSettings.IniFormat)
         N.iniciar(banco)
-        self.setWindowTitle('Academic Research')
         self.setWindowIcon(QIcon(str(S.ICON)))
         self.pool = QThreadPool(self)
         self.pool.setMaxThreadCount(3)
@@ -123,6 +129,13 @@ class Janela(QMainWindow):
         self.cache_vocabulario = {}
         self.cache_registros = (None, [])
         self.situacoes = {}
+        self.leitura = None                  # what the .tex files of the manuscript have, or None until they are read
+        self.leitura_versao = 0
+        self.registros_vistos = []           # the .bib entries that were valid in the last reading
+        self.resultados_livro = {}           # identity of the quotation -> result of the last check
+        self.conferindo = None
+        self.onde = ('acervo', set())        # where to look for the pasted quotation: library, cited works or chosen works
+        self.restaurar_manuscritos()
 
         self.motor = Motor(2)
         self.painel = PainelLeitor(self.motor)
@@ -165,6 +178,7 @@ class Janela(QMainWindow):
         self.timer.timeout.connect(self.verificar_zotero)
         self.timer.start(30000)
         self.verificar_zotero()
+        self.reler_manuscrito()
         self.consulta.setFocus()
 
     # ---------- infrastructure ----------
@@ -296,15 +310,153 @@ class Janela(QMainWindow):
         self.pool.waitForDone(30000)
         evento.accept()
 
+    # ---------- manuscript ----------
+    def restaurar_manuscritos(self):
+        """The manuscripts used before. The one in use comes first, and is the one saved in the settings."""
+        self.manuscritos = []
+        try:
+            for m in json.loads(self.config.value('manuscritos') or '[]'):
+                if Path(m['pasta']).is_dir() and Path(m['bib']).is_file():
+                    self.manuscritos.append({k: str(m[k]) for k in ('pasta', 'bib', 'nome')})
+        except (ValueError, TypeError, KeyError):
+            logging.warning('The list of manuscripts was not understood')
+        self.adotar_manuscrito()
+
+    def adotar_manuscrito(self, nome=''):
+        """Puts the manuscript in use at the top of the list and its name in the title of the window."""
+        if E.ha_manuscrito():
+            pasta = str(E.PASTA)
+            nome = nome or next((m['nome'] for m in self.manuscritos if m['pasta'] == pasta), '') or E.PASTA.name
+            self.manuscritos = [{'pasta': pasta, 'bib': str(E.BIB), 'nome': nome}]+[m for m in self.manuscritos if m['pasta'] != pasta]
+            self.config.setValue('manuscritos', json.dumps(self.manuscritos[:8], ensure_ascii=False))
+        self.setWindowTitle(self.nome_manuscrito() or 'Academic Research')
+
+    def nome_manuscrito(self):
+        return self.manuscritos[0]['nome'] if E.ha_manuscrito() else ''
+
+    def usar_manuscrito(self, m):
+        """Starts checking another manuscript and citing with the keys of its .bib file. The choice is saved in the settings."""
+        pasta, bib = Path(m['pasta']), Path(m['bib'])
+        if E.ha_manuscrito() and (pasta, bib) == (E.PASTA, E.BIB):
+            return
+        S.save(bib=S.short(bib), manuscript='' if pasta == bib.parent else S.short(pasta))
+        E.usar(pasta, bib)
+        self.trocou_manuscrito(m['nome'])
+        self.recado.mostrar(tr('The manuscript is now “{name}”. Copied citations use its .bib file.').format(name=self.nome_manuscrito()))
+
+    def trocou_manuscrito(self, nome=''):
+        if self.conferindo:                  # what the check in progress finds is not about the new one
+            self.conferindo['parar'] = True
+            self.conferindo = None
+        self.adotar_manuscrito(nome)
+        self.leitura, self.resultados_livro = None, {}
+        self.mudar_modo(self.config.value('conferir_modo', int(E.ha_manuscrito()), type=int), lembrar=False)
+        self.mostrar_manuscrito()
+        self.depois_do_bib()
+        self.reler_manuscrito()
+        if self.citadas.isChecked():
+            self.mudou_filtro()
+
+    def montar_menu_manuscritos(self):
+        menu = self.bt_trocar.menu()
+        menu.clear()
+        nomes = Counter(m['nome'] for m in self.manuscritos)
+        for m in self.manuscritos:
+            nome, pasta = m['nome'], Path(m['pasta'])
+            a = menu.addAction(f'{nome} ({pasta.parent.name}/{pasta.name})' if nomes[nome] > 1 else nome, lambda m=m: self.usar_manuscrito(m))
+            a.setCheckable(True)
+            a.setChecked(m is self.manuscritos[0])
+        menu.addSeparator()
+        menu.addAction(tr('Choose another folder…'), self.escolher_manuscrito)
+
+    def escolher_manuscrito(self):
+        pasta = QFileDialog.getExistingDirectory(self, tr('Manuscript folder'), str(E.PASTA.parent if E.ha_manuscrito() else Path.home()))
+        if pasta:
+            self.abrir_manuscrito(pasta)
+
+    def abrir_manuscrito(self, pasta):
+        """Reads the chosen folder, and switches only if it really has a LaTeX text and a .bib file."""
+        def receber(m):
+            pastas = m.pastas()
+            if not m.arquivos:
+                self.recado.mostrar(tr('No .tex files were found in “{name}”.').format(name=m.pasta.name))
+            elif pastas and m.pasta not in pastas:       # the document is further inside
+                escolhida = pastas[0] if len(pastas) == 1 else self.perguntar_documento(m.pasta, pastas)
+                if escolhida:
+                    self.abrir_manuscrito(escolhida)
+            else:
+                bib = self.bib_do_manuscrito(m)
+                if bib:
+                    self.usar_manuscrito({'pasta': str(m.pasta), 'bib': str(bib), 'nome': m.nome()})
+        self.executar(lambda _: M.Manuscrito(pasta), receber)
+
+    def perguntar_documento(self, raiz, pastas):
+        d = D.DialogoLista(self, tr('Which manuscript?'), tr('This folder has more than one document. Choose the one you want to check.'),
+                           [str(p.relative_to(raiz)) for p in pastas], tr('Use this one'))
+        return pastas[d.lista.currentRow()] if d.exec() else None
+
+    def bib_do_manuscrito(self, m):
+        """The .bib file that the TeX indicates, or the only one in the folder. When in doubt, asks."""
+        indicados, da_pasta = m.bibs(), sorted(m.pasta.glob('*.bib'))
+        if indicados or len(da_pasta) == 1:
+            return (indicados or da_pasta)[0]
+        inicio = m.pasta if da_pasta or not E.BIB.is_file() else E.BIB
+        return QFileDialog.getOpenFileName(self, tr('Which .bib file does “{name}” use?').format(name=m.nome()), str(inicio), 'BibTeX (*.bib)')[0]
+
+    def reler_manuscrito(self):
+        """Reads the .tex files again, outside the window. The list is rebuilt only if something changed."""
+        if E.ha_manuscrito():
+            self.leitura_versao += 1
+            versao, pasta = self.leitura_versao, E.PASTA
+            # Nobody asked for this reading: a failure is only written on the tab, without a dialog to close.
+            self.executar(lambda _: M.ler(pasta), lambda lido: versao == self.leitura_versao and self.receber_manuscrito(lido), self.estado_livro.setText)
+
+    def receber_manuscrito(self, lido):
+        if not S.values['bib'] and lido['bibs']:         # only the folder was chosen: the TeX says which .bib file it uses
+            S.save(bib=S.short(lido['bibs'][0]))
+            E.usar(E.PASTA, lido['bibs'][0])
+            self.depois_do_bib()
+        outros = E.OUTROS
+        E.usar(E.PASTA, E.BIB, lido['bibs'])
+        if E.OUTROS != outros:
+            self.depois_do_bib()
+        registros = self.registros()
+        if lido == self.leitura and registros is self.registros_vistos:
+            return
+        antes, agora = dict(self.registros_vistos), dict(registros)
+        self.esquecer_conferencias(lambda chave, _: antes.get(chave) != agora.get(chave))
+        self.leitura, self.registros_vistos = lido, registros
+        self.adotar_manuscrito(lido['nome'])
+        self.mostrar_manuscrito()
+
+    def esquecer_conferencias(self, qual):
+        """Drops the results that are no longer valid. `qual` receives the key of the work and the result."""
+        velhos = [k for k, r in self.resultados_livro.items() if qual(k[0], r)]
+        for k in velhos:
+            del self.resultados_livro[k]
+        return bool(velhos)
+
+    def acompanhar_manuscrito(self):
+        """Whoever corrects the text in the editor and comes back here finds the list up to date."""
+        if self.abas.currentIndex() == 2 and self.modo_livro() and not self.conferindo:
+            self.reler_manuscrito()
+
+    def changeEvent(self, evento):
+        super().changeEvent(evento)
+        if evento.type() == QEvent.ActivationChange and self.isActiveWindow() and self.leitura_versao:
+            self.acompanhar_manuscrito()
+
     # ---------- .bib file ----------
     def registros(self):
-        """Entries of the .bib file, read again whenever it changes (also in KBibTeX, JabRef or TeXstudio)."""
-        try:
-            st = E.BIB.stat()
-            marca = (str(E.BIB), st.st_mtime_ns, st.st_size)
-        except OSError:
-            marca = None
-        if marca != self.cache_registros[0] or marca is None:
+        """Entries of the .bib files, read again whenever they change (also in KBibTeX, JabRef or TeXstudio)."""
+        marca = []
+        for bib in E.bibs():
+            try:
+                st = bib.stat()
+                marca.append((str(bib), st.st_mtime_ns, st.st_size))
+            except OSError:
+                marca.append((str(bib), None, None))
+        if marca != self.cache_registros[0]:
             self.cache_registros = (marca, E.ler_registros())
             self.situacoes = {}
         return self.cache_registros[1]
@@ -644,12 +796,17 @@ class Janela(QMainWindow):
         self.bt_obras.setText(tr('Choose works…') if not n else trn('1 work chosen', '{n} works chosen', n))
         self.montar_fichas()
 
-    def escolher_obras(self):
+    def perguntar_obras(self, marcadas):
+        """The chosen set, or None if the user gave up."""
         itens = [(o['id'], f"{o['titulo']} — {o['autor'] or tr('no author')} ({o['ano'] or tr('n.d.')})") for o in self.obras]
-        d = D.DialogoObras(self, tr('Search only these works'), itens, self.obras_escolhidas, tr('Use selection'),
+        d = D.DialogoObras(self, tr('Search only these works'), itens, marcadas, tr('Use selection'),
                            tr('With nothing selected, the search covers the whole library.'))
-        if d.exec():
-            self.obras_escolhidas = d.marcadas()
+        return d.marcadas() if d.exec() else None
+
+    def escolher_obras(self):
+        escolhidas = self.perguntar_obras(self.obras_escolhidas)
+        if escolhidas is not None:
+            self.obras_escolhidas = escolhidas
             self.mostrar_escolha()
             self.mudou_filtro()
 
@@ -872,6 +1029,11 @@ class Janela(QMainWindow):
         self.contagem.setText(texto+(' · '+tr('the best {n} are listed').format(n=n) if n < total else ''))
 
     def andar_passagem(self, passo):
+        if self.abas.currentIndex() == 2 and self.modo_livro():
+            q = self.quadro_livro
+            if q.topLevelItemCount():
+                q.setCurrentItem(q.topLevelItem(max(0, min(q.topLevelItemCount()-1, q.indexOfTopLevelItem(q.currentItem())+passo))))
+            return
         lista = self.lista_cesta if self.abas.currentIndex() == 1 else self.achados if self.abas.currentIndex() == 2 else self.lista
         if lista.count():
             lista.setCurrentRow(max(0, min(lista.count()-1, lista.currentRow()+passo)))
@@ -939,6 +1101,8 @@ class Janela(QMainWindow):
         self.lista.viewport().update()
         self.achados.viewport().update()
         self.atualizar_impressa()
+        if self.esquecer_conferencias(lambda _, r: r.get('passagem') and r['passagem']['obra']['id'] == oid):
+            self.mostrar_citacoes()          # their pages were compared with the old numbering
 
     def ler_sumario(self, arquivo):
         self.executar(lambda _: self.motor.sumario(arquivo), lambda itens: self.painel.receber_sumario(arquivo, itens),
@@ -1148,7 +1312,7 @@ class Janela(QMainWindow):
         if self.leitor.tem_selecao():
             self.adicionar_selecao()
         elif self.abas.currentIndex() == 2:
-            self.guardar(self.achados.passagem())
+            self.guardar(self.passagem_conferida())
         elif self.abas.currentIndex() == 0:
             self.adicionar()
 
@@ -1338,6 +1502,56 @@ class Janela(QMainWindow):
         lay = QVBoxLayout(aba)
         lay.setContentsMargins(0, 10, 4, 4)
         lay.setSpacing(8)
+        linha = QHBoxLayout()
+        linha.setSpacing(4)
+        self.bt_meu_livro = botao(tr('My manuscript'), lambda: self.mudar_modo(1), linha,
+                                  dica=tr('Compare the direct quotations of your manuscript with the PDFs'))
+        self.bt_citacao = botao(tr('One quotation'), lambda: self.mudar_modo(0), linha, dica=tr('Find out which work and page a passage comes from'))
+        grupo = QButtonGroup(self)
+        for b in (self.bt_meu_livro, self.bt_citacao):
+            b.setCheckable(True)
+            grupo.addButton(b)
+        linha.addStretch(1)
+        lay.addLayout(linha)
+        self.pilha_conferencia = QStackedWidget()
+        self.pilha_conferencia.addWidget(self.construir_citacao())
+        self.pilha_conferencia.addWidget(self.construir_livro())
+        lay.addWidget(self.pilha_conferencia, 1)
+        self.abas.addTab(aba, tr('Check'))
+        self.mudar_modo(self.config.value('conferir_modo', int(E.ha_manuscrito()), type=int), lembrar=False)
+        self.mostrar_manuscrito()
+        self.abas.currentChanged.connect(lambda _: self.acompanhar_manuscrito())
+
+    def mudar_modo(self, qual, lembrar=True):
+        self.pilha_conferencia.setCurrentIndex(1 if qual else 0)
+        (self.bt_meu_livro if qual else self.bt_citacao).setChecked(True)
+        if lembrar:
+            self.config.setValue('conferir_modo', 1 if qual else 0)
+            self.acompanhar_manuscrito()
+
+    def modo_livro(self):
+        return self.pilha_conferencia.currentIndex() == 1
+
+    def passagem_conferida(self):
+        """The passage in focus in the tab, in either mode."""
+        if not self.modo_livro():
+            return self.achados.passagem()
+        linha = self.quadro_livro.currentItem()
+        return self.no_quadro[linha.data(0, Qt.UserRole)].get('passagem') if linha else None
+
+    def copiar_achado(self, formato):
+        p = self.passagem_conferida()
+        if p:
+            self.proteger(lambda: self.copiar_texto(self.preparar_texto_copia(p['trecho'], p['obra']), formato, p))
+        else:
+            self.recado.mostrar(tr('Check a quotation first.'))
+
+    # One quotation: paste a passage and find out where it comes from.
+    def construir_citacao(self):
+        quadro = QWidget()
+        lay = QVBoxLayout(quadro)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(8)
         self.citacao = QPlainTextEdit()
         self.citacao.setPlaceholderText(tr('Paste a quotation here to find out which work and page it comes from, and whether it matches '
                                            'the original.'))
@@ -1345,93 +1559,134 @@ class Janela(QMainWindow):
         lay.addWidget(self.citacao)
         linha = QHBoxLayout()
         self.bt_conferir = botao(tr('Check'), self.conferir, linha, principal=True)
+        self.bt_onde = self.botao_menu(self.montar_menu_onde, linha, tr('Where to look for the quotation'))
         linha.addStretch(1)
-        self.bt_livro = botao(tr('Check every quotation in my manuscript'), self.conferir_livro, linha,
-                              dica=tr('Reads the .tex files of your manuscript and compares each quotation with the PDF of the cited '
-                                      'work. Nothing is changed.'))
         lay.addLayout(linha)
         self.estado_conferencia = rotulo('', 'suave', True)
         lay.addWidget(self.estado_conferencia)
-        self.pilha_conferencia = QStackedWidget()
-        unica = QSplitter(Qt.Vertical)
-        unica.setChildrenCollapsible(False)
+        self.bt_ampliar = botao(tr('Search the whole library'), lambda: self.definir_onde('acervo'))
+        self.bt_ampliar.hide()
+        linha = QHBoxLayout()
+        linha.addWidget(self.bt_ampliar)
+        linha.addStretch(1)
+        lay.addLayout(linha)
+        divisor = QSplitter(Qt.Vertical)
+        divisor.setChildrenCollapsible(False)
         self.achados = C.ListaPassagens()
         self.achados.setAccessibleName(tr('Where the quotation was found'))
         self.achados.currentItemChanged.connect(lambda atual, _: self.selecionar_achado(atual))
         self.achados.setContextMenuPolicy(Qt.CustomContextMenu)
         self.achados.customContextMenuRequested.connect(lambda p: self.menu_passagem(self.achados, p))
-        unica.addWidget(self.achados)
+        divisor.addWidget(self.achados)
         self.diferencas = QTextBrowser()
         self.diferencas.setOpenLinks(False)
         self.diferencas.setMinimumHeight(90)
-        unica.addWidget(self.diferencas)
-        unica.setSizes([300, 170])
-        self.pilha_conferencia.addWidget(unica)
-        self.quadro_livro = QTreeWidget()
-        self.quadro_livro.setRootIsDecorated(False)
-        self.quadro_livro.setHeaderLabels([tr('Status'), tr('Quotation'), tr('Page')])
-        self.quadro_livro.setUniformRowHeights(True)
-        self.quadro_livro.setColumnWidth(0, 116)
-        self.quadro_livro.setColumnWidth(2, 62)
-        self.quadro_livro.header().setStretchLastSection(False)
-        self.quadro_livro.header().setSectionResizeMode(1, QHeaderView.Stretch)
-        self.quadro_livro.currentItemChanged.connect(lambda atual, _: self.selecionar_do_livro(atual))
-        do_livro = QSplitter(Qt.Vertical)
-        do_livro.setChildrenCollapsible(False)
-        do_livro.addWidget(self.quadro_livro)
-        self.detalhe_livro = QTextBrowser()
-        self.detalhe_livro.setOpenLinks(False)
-        self.detalhe_livro.setMinimumHeight(110)
-        do_livro.addWidget(self.detalhe_livro)
-        do_livro.setSizes([330, 190])
-        self.pilha_conferencia.addWidget(do_livro)
-        lay.addWidget(self.pilha_conferencia, 1)
-        acoes = QHBoxLayout()
+        divisor.addWidget(self.diferencas)
+        divisor.setSizes([300, 170])
+        lay.addWidget(divisor, 1)
+        self.acoes_conferencia = QWidget()
+        acoes = QHBoxLayout(self.acoes_conferencia)
+        acoes.setContentsMargins(0, 0, 0, 0)
         self.botao_copiar(acoes, self.copiar_achado)
         botao(tr('+ Basket'), lambda: self.guardar(self.achados.passagem()), acoes)
         acoes.addStretch(1)
-        self.acoes_conferencia = QWidget()
-        acoes.setContentsMargins(0, 0, 0, 0)
-        self.acoes_conferencia.setLayout(acoes)
         self.acoes_conferencia.setEnabled(False)
         lay.addWidget(self.acoes_conferencia)
-        self.abas.addTab(aba, tr('Check'))
+        self.definir_onde('acervo')
+        return quadro
+
+    def botao_menu(self, montar, layout, dica):
+        """Button that only opens a menu, built on the spot."""
+        b = QToolButton()
+        b.setPopupMode(QToolButton.InstantPopup)
+        b.setToolTip(dica)
+        b.setAccessibleName(dica)
+        b.setMenu(QMenu(b))
+        b.menu().aboutToShow.connect(montar)
+        layout.addWidget(b)
+        return b
+
+    def texto_onde(self):
+        """Where the quotation is searched for: on the button and in the middle of a sentence."""
+        tipo, ids = self.onde
+        if tipo == 'citadas':
+            return tr('Only in cited works'), tr('the works cited in “{name}”').format(name=self.nome_manuscrito())
+        if tipo == 'obras' and len(ids) == 1:
+            titulo = next((o['titulo'] for o in self.obras if o['id'] in ids), None) or tr('Untitled')
+            return tr('Only in “{title}”').format(title=curto(titulo, 28)), tr('“{title}”').format(title=titulo)
+        if tipo == 'obras':
+            return tr('Only in {n} works').format(n=len(ids)), tr('the {n} chosen works').format(n=len(ids))
+        return tr('In the whole library'), tr('the whole library')
+
+    def definir_onde(self, tipo, ids=(), refazer=True):
+        """Changes where to look. If a quotation is already there, looks for it again."""
+        self.onde = ('acervo', set()) if tipo == 'obras' and not ids else (tipo, set(ids))
+        self.bt_onde.setText(self.texto_onde()[0]+'  ▾')
+        if refazer and len(self.texto_colado().split()) >= 3:
+            self.conferir()
+
+    def montar_menu_onde(self):
+        menu, obra = self.bt_onde.menu(), self.leitor.obra
+        menu.clear()
+        opcoes = [(tr('In the whole library'), 'acervo', set())]
+        if obra:
+            opcoes.append((tr('Only in “{title}”, open on the right').format(title=curto(obra['titulo'] or tr('Untitled'), 48)), 'obras', {obra['id']}))
+        if E.ha_manuscrito():
+            opcoes.append((tr('Only in the works cited in “{name}”').format(name=curto(self.nome_manuscrito(), 40)), 'citadas', set()))
+        for texto, tipo, ids in opcoes:
+            a = menu.addAction(texto, lambda tipo=tipo, ids=ids: self.definir_onde(tipo, ids))
+            a.setCheckable(True)
+            a.setChecked(self.onde == (tipo, ids))
+        menu.addSeparator()
+        menu.addAction(tr('Choose works…'), self.escolher_onde)
+
+    def escolher_onde(self):
+        ids = self.perguntar_obras(self.onde[1])
+        if ids is not None:
+            self.definir_onde('obras', ids)
+
+    def texto_colado(self):
+        return N.normalizar(M.limpar_tex(self.citacao.toPlainText()))
 
     def conferir(self):
-        texto = L.limpar_tex(self.citacao.toPlainText()).strip()
-        if len(N.normalizar(texto).split()) < 3:
+        texto = M.limpar_tex(self.citacao.toPlainText())
+        if len(self.texto_colado().split()) < 3:
             self.recado.mostrar(tr('Paste at least three words of the quotation.'))
             return
+        self.mudar_modo(0)
         self.conferencia_versao += 1
-        versao = self.conferencia_versao
-        self.pilha_conferencia.setCurrentIndex(0)
-        self.acoes_conferencia.show()
-        self.estado_conferencia.setText(tr('Searching the whole library…'))
+        versao, (tipo, ids), onde = self.conferencia_versao, self.onde, self.texto_onde()[1]
+        if tipo != 'obras':
+            ids = self.obras_citadas() if tipo == 'citadas' else None
+        self.estado_conferencia.setText(tr('Searching {where}…').format(where=onde))
+        self.bt_ampliar.hide()
         self.bt_conferir.setEnabled(False)
 
         def receber(r):
-            self.bt_conferir.setEnabled(True)
             if versao == self.conferencia_versao:
-                self.receber_conferencia(r, texto)
+                self.bt_conferir.setEnabled(True)
+                self.receber_conferencia(r, texto, onde, ids is not None)
 
         def falhar(e):
-            self.bt_conferir.setEnabled(True)
-            self.estado_conferencia.setText('')
+            if versao == self.conferencia_versao:
+                self.bt_conferir.setEnabled(True)
+                self.estado_conferencia.setText('')
             self.erro(e)
-        self.executar(lambda _: N.conferir(texto, self.banco), receber, falhar)
+        self.executar(lambda _: N.conferir(texto, self.banco, obras=ids), receber, falhar)
 
-    def receber_conferencia(self, achados, texto):
+    def receber_conferencia(self, achados, texto, onde, so_em_parte):
         self.texto_conferido = texto
         self.achados.preencher(achados)
         self.diferencas.clear()
         self.acoes_conferencia.setEnabled(bool(achados))
-        if not achados:
-            self.estado_conferencia.setText(tr('This text was not found. It may come from another edition or translation, or from a PDF without '
-                                               'text; this does not prove that the quotation is wrong.'))
-            return
         exatas = sum(p['exata'] for p in achados)
+        self.bt_ampliar.setVisible(so_em_parte and not exatas)
+        if not achados:
+            self.estado_conferencia.setText(tr('This text was not found in {where}. It may come from another edition or translation, or from a PDF '
+                                               'without text; this does not prove that the quotation is wrong.').format(where=onde))
+            return
         self.estado_conferencia.setText(trn('Identical text in {n} place.', 'Identical text in {n} places.', exatas) if exatas else
-                                        tr('No identical text. These are the closest matches; see the differences below.'))
+                                        tr('No identical text in {where}. These are the closest matches; see the differences below.').format(where=onde))
         self.achados.setCurrentRow(0)
 
     def selecionar_achado(self, item):
@@ -1440,54 +1695,187 @@ class Janela(QMainWindow):
             self.diferencas.setHtml(L.diferencas_html(self.texto_conferido, p['trecho']))
             self.abrir_passagem(p)
 
-    def copiar_achado(self, formato):
-        p = self.achados.passagem()
-        if p:
-            self.proteger(lambda: self.copiar_texto(self.preparar_texto_copia(p['trecho'], p['obra']), formato, p))
+    # My manuscript: choose the manuscript, the chapter and the work, and compare the quotations with the PDFs.
+    def construir_livro(self):
+        quadro = QWidget()
+        lay = QVBoxLayout(quadro)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(8)
+        cartao = QFrame()
+        cartao.setObjectName('cartao')
+        c = QHBoxLayout(cartao)
+        c.setContentsMargins(12, 8, 8, 8)
+        textos = QVBoxLayout()
+        textos.setSpacing(1)
+        self.rotulo_manuscrito = C.RotuloCurto('', 'titulo')
+        self.rotulo_pasta = C.RotuloCurto('', 'suave', Qt.ElideMiddle)
+        textos.addWidget(self.rotulo_manuscrito)
+        textos.addWidget(self.rotulo_pasta)
+        c.addLayout(textos, 1)
+        self.bt_escolher = botao(tr('Choose…'), self.escolher_manuscrito, c, principal=True)
+        self.bt_trocar = self.botao_menu(self.montar_menu_manuscritos, c, tr('Check another manuscript'))
+        self.bt_trocar.setText(tr('Switch')+'  ▾')
+        lay.addWidget(cartao)
+        linha = QHBoxLayout()
+        self.capitulo, self.obra_citada = C.Escolha(tr('Chapter')), C.Escolha(tr('Cited work'))
+        self.capitulo.currentIndexChanged.connect(lambda _: self.mostrar_obras_citadas())
+        self.obra_citada.currentIndexChanged.connect(lambda _: self.mostrar_citacoes())
+        linha.addWidget(self.capitulo, 1)
+        linha.addWidget(self.obra_citada, 1)
+        lay.addLayout(linha)
+        linha = QHBoxLayout()
+        self.bt_livro = botao(tr('Check'), self.conferir_livro, linha, principal=True,
+                              dica=tr('Compares each quotation of the list with the PDF of the cited work. Nothing is changed.'))
+        linha.addStretch(1)
+        lay.addLayout(linha)
+        self.estado_livro = rotulo('', 'suave', True)
+        lay.addWidget(self.estado_livro)
+        self.quadro_livro = QTreeWidget()
+        self.quadro_livro.setAccessibleName(tr('Quotations of the manuscript'))
+        self.quadro_livro.setRootIsDecorated(False)
+        self.quadro_livro.setHeaderLabels([tr('Status'), tr('Quotation'), tr('Page')])
+        self.quadro_livro.setUniformRowHeights(True)
+        self.quadro_livro.setColumnWidth(0, 116)
+        self.quadro_livro.setColumnWidth(2, 62)
+        self.quadro_livro.header().setStretchLastSection(False)
+        self.quadro_livro.header().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.quadro_livro.currentItemChanged.connect(lambda atual, _: self.selecionar_do_livro(atual))
+        self.no_quadro = []                  # the quotations of the list; each row keeps only its position here
+        divisor = QSplitter(Qt.Vertical)
+        divisor.setChildrenCollapsible(False)
+        divisor.addWidget(self.quadro_livro)
+        self.detalhe_livro = QTextBrowser()
+        self.detalhe_livro.setOpenLinks(False)
+        self.detalhe_livro.setMinimumHeight(110)
+        divisor.addWidget(self.detalhe_livro)
+        divisor.setSizes([330, 190])
+        lay.addWidget(divisor, 1)
+        return quadro
+
+    def mostrar_manuscrito(self):
+        """Name, folder, chapters, works and quotations of the manuscript in use. The number after each name counts quotations."""
+        ha = E.ha_manuscrito()
+        self.rotulo_manuscrito.definir(self.nome_manuscrito() or tr('No manuscript yet'))
+        self.rotulo_pasta.definir(S.short(E.PASTA) if ha else tr('Choose the folder of your .tex files.'))
+        self.rotulo_pasta.setToolTip('\n'.join(map(str, (E.PASTA, *E.bibs()))) if ha else '')
+        self.bt_escolher.setVisible(not ha)
+        self.bt_trocar.setVisible(ha)
+        lido = self.leitura or {'citacoes': [], 'capitulos': [], 'nivel': 'chapter'}
+        quantas = Counter(c['capitulo'] for c in lido['citacoes'])
+        todos = {'chapter': tr('All chapters'), 'section': tr('All sections')}.get(lido['nivel'], tr('All files'))
+        self.capitulo.preencher([(todos, '', True)]+[
+            (f"{c['titulo']} ({quantas[c['titulo']]})", c['titulo'], bool(quantas[c['titulo']])) for c in lido['capitulos']
+            if quantas[c['titulo']] or c['tipo'] == 'numerado'])
+        self.mostrar_obras_citadas()
+
+    def mostrar_obras_citadas(self):
+        citacoes = M.recortar((self.leitura or {}).get('citacoes', []), self.capitulo.currentData())
+        quantas, campos = Counter(c['chave'] for c in citacoes), dict(self.registros())
+        nomes = sorted(((E.nome_curto(k, campos.get(k, {})), k) for k in quantas), key=lambda x: N.normalizar(x[0]))
+        self.obra_citada.preencher([(tr('All works'), '', True)]+[(f'{nome} ({quantas[k]})', k, True) for nome, k in nomes])
+        self.mostrar_citacoes()
+
+    def mostrar_citacoes(self, abrir=False):
+        """The chosen quotations, with the last result of each one. First, what needs attention."""
+        q, atual = self.quadro_livro, None
+        antes = q.currentItem() and M.identidade(self.no_quadro[q.currentItem().data(0, Qt.UserRole)])
+        cores = {'atencao': C.AVISO, 'certo': C.CERTO}
+        ordem = {'atencao': 0, 'novo': 1, 'sem': 2, 'certo': 3}
+        citacoes = M.recortar((self.leitura or {}).get('citacoes', []), self.capitulo.currentData(), self.obra_citada.currentData())
+        self.no_quadro = sorted(({**c, **self.resultados_livro.get(M.identidade(c), L.A_CONFERIR)} for c in citacoes), key=lambda i: ordem[i['nivel']])
+        q.blockSignals(True)
+        q.clear()
+        for n, i in enumerate(self.no_quadro):
+            linha = QTreeWidgetItem([i['rotulo'], i['texto'], i['pagina'] or '–'])
+            linha.setData(0, Qt.UserRole, n)
+            linha.setForeground(0, QColor(cores.get(i['nivel'], C.SUAVE)))
+            linha.setToolTip(1, f"{i['texto']}\n\n{i['chave']} · {i['capitulo']}")
+            q.addTopLevelItem(linha)
+            if atual is None and M.identidade(i) == antes:
+                atual = linha
+        if atual:
+            q.setCurrentItem(atual)
+        q.blockSignals(False)
+        self.selecionar_do_livro(atual, abrir)
+        self.mostrar_estado_livro()
+
+    def selecionar_do_livro(self, linha, abrir=True):
+        self.detalhe_livro.clear()
+        if linha:
+            i = self.no_quadro[linha.data(0, Qt.UserRole)]
+            self.detalhe_livro.setHtml(L.detalhe_html(i))
+            if abrir and i.get('passagem'):
+                self.abrir_passagem(i['passagem'])
+
+    def mostrar_estado_livro(self):
+        """The button and the sentence above the list: what is missing, what is known, or why there is nothing to check."""
+        ocupado, n, lido = bool(self.conferindo), len(self.no_quadro), self.leitura
+        niveis = Counter(i['nivel'] for i in self.no_quadro)
+        for w in (self.capitulo, self.obra_citada):
+            w.setEnabled(not ocupado and w.count() > 1)
+        self.bt_trocar.setEnabled(not ocupado)
+        self.detalhe_livro.setPlaceholderText(tr('Click a quotation to see the comparison and open the page of the PDF.') if n else '')
+        self.bt_livro.setEnabled(ocupado or n > 0)
+        self.bt_livro.setText(tr('Stop') if ocupado else tr('Check') if not n else tr('Check again') if not niveis['novo'] else
+                              trn('Check {n} quotation', 'Check {n} quotations', n))
+        if ocupado:
+            return
+        if not E.ha_manuscrito():
+            texto = tr('Each direct quotation is then compared with the PDF of the cited work. Nothing is changed in your text.')
+        elif not lido:
+            texto = tr('Reading the manuscript…')
+        elif not lido['arquivos']:
+            texto = tr('There are no .tex files in this folder.')
+        elif not lido['citacoes']:
+            texto = (tr('No direct quotations. The citations of this manuscript go with paraphrases, and only text in quotation marks or in a '
+                        'block can be checked.') if lido['notas'] else tr('This manuscript does not cite any work yet.'))
+        elif niveis['novo'] == n:
+            texto = trn('{n} direct quotation, not checked yet.', '{n} direct quotations, not checked yet.', n)
         else:
-            self.recado.mostrar(tr('Check a quotation first.'))
+            # “1” is written out where the English text would be the same for one and for many.
+            frases = {'atencao': trn('{n} needs attention', '{n} need attention', niveis['atencao']),
+                      'certo': trn('{n} matches', '{n} match', niveis['certo']),
+                      'sem': trn('1 could not be checked', '{n} could not be checked', niveis['sem']),
+                      'novo': trn('1 not checked yet', '{n} not checked yet', niveis['novo'])}
+            texto = ', '.join(frase for nivel, frase in frases.items() if niveis[nivel])+'.'
+        self.estado_livro.setText(texto)
 
     def conferir_livro(self):
-        if not L.arquivos_tex(E.pasta_do_manuscrito()):
-            self.recado.mostrar(tr('No .tex file found. Choose the folder of your manuscript.'), tr('Preferences'), self.preferencias, 12000)
+        """Compares the chosen quotations with the PDFs. During the check, the same button stops it."""
+        if self.conferindo:
+            self.conferindo['parar'] = True
+            self.bt_livro.setEnabled(False)
             return
-        self.bt_livro.setEnabled(False)
-        self.pilha_conferencia.setCurrentIndex(1)
-        self.acoes_conferencia.hide()
-        self.quadro_livro.clear()
-        self.detalhe_livro.clear()
-        self.estado_conferencia.setText(tr('Reading the manuscript and opening the cited pages…'))
+        self.mudar_modo(1)
+        controle = self.conferindo = {'parar': False}
+        pasta, registros = E.PASTA, self.registros()
+        recorte = self.capitulo.currentData(), self.obra_citada.currentData()
+
+        def trabalho(progresso):
+            lido = M.ler(pasta)              # what is saved now is what counts
+            citacoes = M.recortar(lido['citacoes'], *recorte)
+            return lido, L.conferir_citacoes(citacoes, self.banco, registros, lambda n: progresso(n, str(len(citacoes))),
+                                             lambda: controle['parar'] or self.fechando)
+
+        def andamento(n, total):
+            if controle is self.conferindo:
+                self.estado_livro.setText(tr('Checking {n} of {total}…').format(n=n, total=total))
 
         def receber(r):
-            self.bt_livro.setEnabled(True)
-            self.receber_livro(r)
+            if controle is self.conferindo:
+                self.conferindo = None
+                self.receber_manuscrito(r[0])
+                self.resultados_livro.update(r[1])
+                self.mostrar_citacoes(abrir=True)
 
         def falhar(e):
-            self.bt_livro.setEnabled(True)
-            self.estado_conferencia.setText('')
+            if controle is self.conferindo:
+                self.conferindo = None
+                self.mostrar_estado_livro()
             self.erro(e)
-        self.executar(lambda _: L.conferir_livro(self.banco), receber, falhar)
-
-    def receber_livro(self, itens):
-        cores = {'certo': C.CERTO, 'atencao': C.AVISO, 'sem': C.SUAVE}
-        ordem = {'atencao': 0, 'sem': 1, 'certo': 2}
-        for i in sorted(itens, key=lambda i: ordem[i['nivel']]):          # first, what needs attention
-            linha = QTreeWidgetItem([i['rotulo'], i['texto'], i['pagina'] or '–'])
-            linha.setData(0, Qt.UserRole, i)
-            linha.setForeground(0, C.QColor(cores[i['nivel']]))
-            linha.setToolTip(1, f"{i['texto']}\n\n{i['chave']}")
-            self.quadro_livro.addTopLevelItem(linha)
-        n = {k: sum(i['nivel'] == k for i in itens) for k in cores}
-        self.estado_conferencia.setText(tr('{total} direct quotations: {ok} match, {attention} need attention, {unchecked} could not be '
-                                          'checked. Click one to see it in the document.').format(
-                                              total=len(itens), ok=n['certo'], attention=n['atencao'], unchecked=n['sem']))
-
-    def selecionar_do_livro(self, linha):
-        if linha:
-            i = linha.data(0, Qt.UserRole)
-            self.detalhe_livro.setHtml(L.detalhe_html(i))
-            if i.get('passagem'):
-                self.abrir_passagem(i['passagem'])
+        self.mostrar_estado_livro()
+        self.estado_livro.setText(tr('Opening the cited works…'))
+        self.executar(trabalho, receber, falhar, andamento)
 
     # ---------- library ----------
     def construir_acervo(self):
@@ -1539,8 +1927,13 @@ class Janela(QMainWindow):
         self.abas.addTab(aba, tr('Library'))
 
     def carregar_acervo(self):
-        self.obras = N.listar_obras(self.banco)
-        self.obras_escolhidas &= {o['id'] for o in self.obras}
+        antes, self.obras = self.obras, N.listar_obras(self.banco)
+        existem = {o['id'] for o in self.obras}
+        self.obras_escolhidas &= existem
+        if self.onde[0] == 'obras':
+            self.definir_onde('obras', self.onde[1] & existem, refazer=False)
+        if antes != self.obras and self.esquecer_conferencias(lambda *_: True):
+            self.mostrar_citacoes()          # a PDF that came or went can change any result
         self.so_imagem = N.obras_so_imagem(self.banco)
         with N.conectar(self.banco) as c:
             self.colecoes = {}
@@ -1753,15 +2146,12 @@ class Janela(QMainWindow):
             if self.consulta.text().strip():
                 self.buscar()
 
-
     def preferencias(self):
-        zotero = A.ZOTERO
+        zotero, manuscrito = A.ZOTERO, (E.PASTA, E.BIB)
         if self.recusar_durante_atualizacao() or not D.DialogoPreferencias(self).exec():
             return
-        self.cache_registros = (None, [])
-        self.situacoes = {}
-        self.atualizar_ficha_bib()
-        self.preencher_acervo()
+        if (E.PASTA, E.BIB) != manuscrito:
+            self.trocou_manuscrito()
         if A.ZOTERO != zotero:
             self.assinatura_conferida = None
             self.verificar_zotero()

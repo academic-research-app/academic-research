@@ -12,7 +12,8 @@ from academic_research import core as N
 from academic_research import export as E
 from academic_research import i18n
 from academic_research import indexer as A
-from academic_research import manuscript as L
+from academic_research import checking as L
+from academic_research import manuscript as M
 from academic_research import settings as S
 from academic_research import tex as T
 from academic_research import words as P
@@ -80,15 +81,15 @@ class CitationStyles(unittest.TestCase):
                 "``A first quotation in the text'' \\autocite[41]{a}\n\n\\enquote{Another quotation goes here} \\citep[p.~12]{b}\n\n"
                 "\\begin{displayquote}\nA block with a few words. \\parencite[7]{c}\n\\end{displayquote}\n\n"
                 "``Quotation in another language'' \\footcite[9]{d} (our translation)\n")
-            files = L.arquivos_tex(folder)
+            files = M.Manuscrito(folder).arquivos
             self.assertEqual([f.name for f in files], ['one.tex'])
-            found = {c['chave']: c['paginas'][0] for c in L.citacoes_do_tex(files[0].read_text())}
+            found = {c['chave']: c['paginas'][0] for c in M.citacoes_do_tex(files[0].read_text())}
             self.assertEqual(found, {'a': '41', 'b': '12', 'c': '7', 'd': '9'})
             bank = Path(folder)/'library.sqlite3'
             N.iniciar(bank)
             checked = L.conferir_livro(bank, folder, Path(folder)/'none.bib')
             self.assertEqual({c['chave'] for c in checked}, {'a', 'b', 'c', 'd'})
-            self.assertEqual([bool(L.TRADUZIDA.search(s)) for s in ('(our translation)', '(tradução nossa)', '(translated by the authors)', 'plain')],
+            self.assertEqual([bool(M.TRADUZIDA.search(s)) for s in ('(our translation)', '(tradução nossa)', '(translated by the authors)', 'plain')],
                              [True, True, True, False])
             self.assertEqual(E.chaves_citadas(folder), {'a', 'b', 'c', 'd'})
 
@@ -158,7 +159,7 @@ class PreferencesDialog(CasoJanela):
         super().setUp()
         saved = dict(S.values)
         self.addCleanup(S.values.update, saved)
-        for target, name in ((E, 'BIB'), (E, 'MANUSCRITO'), (A, 'ZOTERO'), (P, 'ZOTERO_STORAGE')):
+        for target, name in ((E, 'BIB'), (E, 'PASTA'), (E, 'OUTROS'), (A, 'ZOTERO'), (P, 'ZOTERO_STORAGE')):
             self.addCleanup(setattr, target, name, getattr(target, name))
 
     def test_saves_and_applies_the_choices(self):
@@ -170,7 +171,7 @@ class PreferencesDialog(CasoJanela):
         self.assertEqual(dialog.exemplo.text(), r'\enquote{Sleep improves memory.} \citep[p.~41]{garcia2021}')
         dialog.salvar()
         self.assertTrue((self.pasta/'new.bib').exists())
-        self.assertEqual((E.BIB, E.pasta_do_manuscrito()), (self.pasta/'new.bib', self.pasta))
+        self.assertEqual((E.BIB, E.PASTA), (self.pasta/'new.bib', self.pasta))
         self.assertEqual(S.load()['citation'], r'\citep[p.~PAGE]{KEY}')
 
     def test_refuses_wrong_choices(self):

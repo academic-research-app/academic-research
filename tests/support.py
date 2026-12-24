@@ -74,7 +74,12 @@ class CasoJanela(unittest.TestCase):
         self.pasta = Path(self.tmp.name)
         self.bib = self.pasta/'referencias.bib'
         self.bib.write_text(BIB_TESTE, encoding='utf-8')
-        for alvo, valor in (('academic_research.export.BIB', self.bib), ('academic_research.export.COPIAS', self.pasta/'copias'),
+        # The manuscript in use is this folder, as if it had been chosen in Preferences.
+        troca = patch.dict(S.values, bib=str(self.bib), manuscript='')
+        troca.start()
+        self.addCleanup(troca.stop)
+        for alvo, valor in (('academic_research.export.BIB', self.bib), ('academic_research.export.PASTA', self.pasta),
+                            ('academic_research.export.OUTROS', ()), ('academic_research.export.COPIAS', self.pasta/'copias'),
                             ('academic_research.indexer.ZOTERO', self.pasta/'sem-zotero.sqlite'), ('academic_research.zotero.EXCLUIDAS', self.pasta/'excluidas.txt')):
             troca = patch(alvo, valor)
             troca.start()

@@ -1,19 +1,147 @@
-"""Check of the quotations of the manuscript and additions to the .bib file (always on copies)."""
+"""Reading of the manuscript: files, chapters, title, .bib files and the choice of what is checked."""
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from academic_research import bibtex as B
-from academic_research import manuscript as L
 from academic_research import export as E
-from academic_research import core as N
-from tests.support import BIB_TESTE, banco_teste, inserir
+from academic_research import manuscript as M
+
+CITACAO = "``trecho {n} citado''\\footcite[p.~{n}]{{obra{n}}}\n"
 
 
-class LeituraDoTeX(unittest.TestCase):
+class Pasta(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.pasta = Path(tmp.name).resolve()/'meu-livro'
+        self.pasta.mkdir()
+
+    def escrever(self, **arquivos):
+        for nome, texto in arquivos.items():
+            self.arquivo(nome.replace('__', '/')+'.tex', texto)
+
+    def arquivo(self, nome, texto):
+        p = self.pasta/nome
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(texto, encoding='utf-8')
+        return p
+
+    def ler(self):
+        return M.Manuscrito(self.pasta)
+
+    def nomes(self):
+        m = self.ler()
+        return [m.rotulo(a) for a in m.arquivos]
+
+    def lugares(self):
+        """(key, chapter) of each quotation, in the order in which the reader finds them."""
+        return [(c['chave'], c['capitulo']) for c in self.ler().citacoes()]
+
+
+class Ordem(Pasta):
+    def test_segue_a_ordem_do_documento_e_poe_no_fim_o_que_ele_nao_inclui(self):
+        self.escrever(main='\\documentclass{book}\\input{cap/zeta}\n\\include{alfa}\n\\input beta\n\\subimport{cap/}{gama}',
+                      alfa='a', beta='b', cap__zeta='\\input{dentro}', cap__dentro='z', cap__gama='g', solto='s', cap__outro='o')
+        self.assertEqual(self.nomes(), ['main.tex', 'zeta.tex', 'dentro.tex', 'alfa.tex', 'beta.tex', 'gama.tex', 'solto.tex', 'outro.tex'])
+
+    def test_capitulo_atravessa_os_arquivos_incluidos(self):
+        self.escrever(main='\\documentclass{book}\n'+CITACAO.format(n=1)+'\\chapter{Um}\n\\input{a}\n'+CITACAO.format(n=3)+'\\chapter{Dois}\n\\input{b}',
+                      a=CITACAO.format(n=2), b=CITACAO.format(n=4)+'\\chapter*{Fim}\n'+CITACAO.format(n=5))
+        # Quotation 1 comes before any chapter: it gets the name of the file.
+        self.assertEqual(dict(self.lugares()), {'obra1': 'main.tex', 'obra2': 'Um', 'obra3': 'Um', 'obra4': 'Dois', 'obra5': 'Fim'})
+        self.assertEqual([(c['titulo'], c['tipo']) for c in self.ler().capitulos],
+                         [('main.tex', 'arquivo'), ('Um', 'numerado'), ('Dois', 'numerado'), ('Fim', 'estrela')])
+
+    def test_da_pasta_pessoal_so_os_arquivos_que_estao_nela(self):
+        self.escrever(main='\\documentclass{book}\\input{tese/um}', tese__um='u', outra__dois='d')
+        with patch('pathlib.Path.home', return_value=self.pasta):
+            self.assertEqual(self.nomes(), ['main.tex', 'um.tex'])
+
+    def test_inclusao_em_circulo_termina(self):
+        self.escrever(main='\\documentclass{book}\\input{a}', a='\\input{b}', b='\\input{a}\\input{main}')
+        self.assertEqual(self.nomes(), ['main.tex', 'a.tex', 'b.tex'])
+
+    def test_copia_gerada_nao_conta_duas_vezes(self):
+        self.escrever(main='\\documentclass{book}\\input{tmp/diagramado}', capitulos__um='\\chapter{Um}\n'+CITACAO.format(n=1),
+                      tmp__diagramado='\\chapter{Um}\n'+CITACAO.format(n=1), backups__um='\\chapter{Um}\n'+CITACAO.format(n=1))
+        self.arquivo('.git/x.tex', CITACAO.format(n=1))
+        self.assertEqual(self.lugares(), [('obra1', 'Um')])
+
+    def test_documento_a_parte_fica_fora_e_subfile_fica_dentro(self):
+        self.escrever(main='\\documentclass{book}\\subfile{cap/um}', cap__um='\\documentclass[../main]{subfiles}\n\\chapter{Um}\n'+CITACAO.format(n=1),
+                      slides__fala='\\documentclass{beamer}\n'+CITACAO.format(n=2), slides__parte=CITACAO.format(n=3))
+        self.assertEqual(self.lugares(), [('obra1', 'Um')])
+
+    def test_pasta_mae_aponta_os_documentos_mais_rasos(self):
+        self.escrever(livro__main='\\documentclass{book}', livro__extra__folha='\\documentclass{article}', tese__tese='\\documentclass{report}')
+        self.assertEqual([p.name for p in self.ler().pastas()], ['livro', 'tese'])
+
+    def test_sem_documento_principal_vale_tudo_o_que_ha(self):
+        self.escrever(b='\\chapter{B}\n'+CITACAO.format(n=2), a='\\chapter{A}\n'+CITACAO.format(n=1))
+        self.assertEqual((self.lugares(), self.ler().pastas()), ([('obra1', 'A'), ('obra2', 'B')], []))
+
+
+class Capitulos(Pasta):
+    def test_artigo_usa_secoes_e_texto_sem_titulos_usa_arquivos(self):
+        self.escrever(artigo='\\documentclass{article}\n\\section[Curto]{Um \\emph{título}}\n'+CITACAO.format(n=1)+'\\subsection{Dentro}\n'+CITACAO.format(n=2))
+        self.assertEqual((self.ler().nivel, self.lugares()), ('section', [('obra1', 'Um título'), ('obra2', 'Um título')]))
+        self.escrever(artigo=CITACAO.format(n=1))
+        self.assertEqual((self.ler().nivel, self.lugares()), (None, [('obra1', 'artigo.tex')]))
+
+    def test_titulo_repetido_se_distingue_e_definicao_nao_e_capitulo(self):
+        self.escrever(main='\\newcommand{\\capitulo}[1]{\\chapter{#1}}\n\\chapter{Introdução}\n'+CITACAO.format(n=1)+'%\\chapter{Velho}\n\\chapter{Introdução}\n'+CITACAO.format(n=2))
+        self.assertEqual(self.lugares(), [('obra1', 'Introdução'), ('obra2', 'Introdução · 2')])
+
+    def test_recorte_por_capitulo_e_obra(self):
+        self.escrever(main='\\chapter{A}\n'+CITACAO.format(n=1)+CITACAO.format(n=2)+'\\chapter{B}\n'+CITACAO.format(n=1))
+        c = self.ler().citacoes()
+        self.assertEqual([len(M.recortar(c, *r)) for r in ((), ('A',), ('', 'obra1'), ('B', 'obra1'), ('B', 'obra2'))], [3, 2, 2, 1, 0])
+
+    def test_identidade_ignora_a_linha_e_percebe_o_texto(self):
+        a, b, c = (M.citacoes_do_tex(t)[0] | {'traduzida': False} for t in
+                   (CITACAO.format(n=1), 'Parágrafo novo.\n\n'+CITACAO.format(n=1), CITACAO.format(n=1).replace('trecho', 'pedaço')))
+        self.assertEqual((M.identidade(a) == M.identidade(b), a['linha'], b['linha'], M.identidade(a) == M.identidade(c)), (True, 1, 3, False))
+
+
+class TituloEBib(Pasta):
+    def test_titulo_do_tex_inclusive_por_comando(self):
+        for tex, nome in (('\\title{Minha \\emph{tese}\\thanks{Agradeço}}', 'Minha tese'), ('\\title[Curto]{Longo~e largo}', 'Longo e largo'),
+                          ('\\newcommand{\\TituloLivro}{Sono \\& memória}\n\\hypersetup{pdftitle={\\TituloLivro}}', 'Sono & memória'),
+                          ('\\title{\\texorpdfstring{$\\alpha$}{Alfa} e ômega}', 'Alfa e ômega'), ('sem título', 'meu-livro')):
+            self.escrever(main='\\documentclass{book}\n'+tex)
+            self.assertEqual(self.ler().nome(), nome)
+
+    def test_titulo_em_outro_arquivo_e_dois_documentos(self):
+        self.escrever(main='\\documentclass{book}\\input{dados}', dados='\\title{O livro}')
+        self.assertEqual(self.ler().nome(), 'O livro')
+        self.escrever(kindle='\\documentclass{book}\\input{dados}')
+        self.assertEqual(self.ler().nome(), 'O livro')
+        self.escrever(capa='\\documentclass{article}\\title{Só a capa}')
+        self.assertEqual(self.ler().nome(), 'meu-livro')
+
+    def bibs(self):
+        return [str(b.relative_to(self.pasta)) for b in self.ler().bibs()]
+
+    def test_todos_os_bib_indicados_inclusive_no_estilo_do_livro(self):
+        for nome in ('referencias.bib', 'pesquisa/sono.bib', 'pesquisa/metodos.bib', 'esquecido.bib'):
+            self.arquivo(nome, '')
+        self.arquivo('misc/bibliografia.sty', '\\addbibresource{referencias.bib}\n\\addbibresource[label=x]{pesquisa/sono.bib}\n%\\addbibresource{esquecido.bib}')
+        self.escrever(main='\\documentclass{book}\\usepackage{graphicx,misc/bibliografia}\n\\addbibresource{pesquisa/metodos.bib}\n\\addbibresource{sumiu.bib}')
+        self.assertEqual(self.bibs(), ['pesquisa/metodos.bib', 'referencias.bib', 'pesquisa/sono.bib'])
+
+    def test_bibtex_antigo_e_nenhum_indicado(self):
+        for nome in ('um.bib', 'dois.bib', 'main.bib'):
+            self.arquivo(nome, '')
+        self.escrever(main='\\documentclass{book}\\bibliography{um,dois,\\jobname}')
+        self.assertEqual(self.bibs(), ['um.bib', 'dois.bib', 'main.bib'])
+        self.escrever(main='\\documentclass{book}')
+        self.assertEqual(self.bibs(), [])
+
+
+class Texto(Pasta):
     def citacoes(self, tex):
-        return [(c['texto'], c['chave'], c['paginas'] and c['paginas'][0]) for c in L.citacoes_do_tex(tex)]
+        return [(c['texto'], c['chave'], c['paginas'] and c['paginas'][0]) for c in M.citacoes_do_tex(tex)]
 
     def test_formas_de_citar(self):
         self.assertEqual(self.citacoes(
@@ -26,186 +154,30 @@ class LeituraDoTeX(unittest.TestCase):
             "Isto é só paráfrase.\\footcite[p.~3]{h}\n% ``comentário velho aqui''\\footcite{i}\n"),
             [('texto um aqui.', 'a', '15'), ('texto dois aqui', 'b', None), ('texto três aqui', 'c', '22'), ('outro', 'd', '44'),
              ('texto quatro aqui', 'e', '80'), ('texto cinco aqui.', 'f', None), ('texto seis aqui.', 'g', '9')])
-        self.assertEqual(L.citacoes_do_tex("``dois'' (Tradução nossa).\\footcite[p.~1. Texto original: \\emph{Text} two.]{b}")[0]['original'], 'Text two.')
+        self.assertEqual(M.citacoes_do_tex("``dois'' (Tradução nossa).\\footcite[p.~1. Texto original: \\emph{Text} two.]{b}")[0]['original'], 'Text two.')
 
     def test_citacao_curta_nao_engole_a_anterior(self):
         self.assertEqual(self.citacoes("Ele disse ``primeira coisa'' e explicou.\\footcite[p.~3]{a}"), [])
 
     def test_limpar_tex(self):
-        self.assertEqual(L.limpar_tex("``A \\& B''~\\ldots{} fim---já\\index{Garcia!vida}.\\footcite[p.~2]{x}"), '“A & B” … fim—já.')
+        self.assertEqual(M.limpar_tex("``A \\& B''~\\ldots{} fim---já\\index{Garcia!vida}.\\footcite[p.~2]{x}"), '“A & B” … fim—já.')
 
     def test_chaves_citadas_ignora_comentario(self):
         with tempfile.TemporaryDirectory() as t:
             (Path(t)/'a.tex').write_text('\\footcite[p.~1]{um}\n%\\footcite{dois}\n\\parencite{tres,quatro} \\footcite[Ver {[...]} b]{cinco}')
             self.assertEqual(E.chaves_citadas(t), {'um', 'tres', 'quatro', 'cinco'})
 
+    def test_arquivo_em_latin1_e_comentarios(self):
+        (self.pasta/'velho.tex').write_bytes("``não há solução''\\footcite{a} % ``fora''\\footcite{b}\nx \\\\% ``fora também''\\footcite{c}\n50\\% ``dentro sim''\\footcite{d}".encode('latin-1'))
+        self.assertEqual([(c['texto'], c['chave'], c['linha']) for c in self.ler().citacoes()], [('não há solução', 'a', 1), ('dentro sim', 'd', 3)])
 
-class ConferirLivro(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.pasta = Path(self.tmp.name)
-        self.banco = banco_teste(self.pasta)
-        self.bib = self.pasta/'referencias.bib'
-        self.bib.write_text(BIB_TESTE, encoding='utf-8')
-        for i, t in enumerate(('Introdução curta desta obra. O projeto muda, mas a frequência continua a sua', 'longa viagem pelo mundo acadêmico. '
-                               'Nada se perde na natureza.', 'O homem livre pensa pouco na norma.'), 1):
-            inserir(self.banco, t, pagina=i)
-        with N.conectar(self.banco) as c:
-            c.execute('UPDATE paginas SET impressa=pdf_pag+10')
+    def test_quebra_de_verso_nao_engole_a_palavra_seguinte(self):
+        self.assertEqual(M.limpar_tex('Um verso\\\\outro verso\\\\[2pt]fim'), 'Um verso outro verso fim')
 
-    def conferir(self, tex):
-        (self.pasta/'livro.tex').write_text(tex, encoding='utf-8')
-        return [(i['rotulo'], i.get('achada_em')) for i in L.conferir_livro(self.banco, self.pasta, self.bib)]
-
-    def test_situacoes(self):
-        self.assertEqual(self.conferir(
-            "``O homem livre pensa pouco na norma.''\\footcite[p.~13]{silva2020}\n\n"
-            "``O homem livre pensa pouco na norma.''\\footcite[p.~99]{silva2020}\n\n"
-            "``O homem sábio pensa pouco na norma.''\\footcite[p.~13]{silva2020}\n\n"
-            "``Frase que ninguém jamais escreveu nesta obra inteira.''\\footcite[p.~13]{silva2020}\n\n"
-            "``Uma frase qualquer de outro livro.''\\footcite[p.~13]{desconhecida}\n\n"
-            "``A free man thinks'' (Tradução nossa).\\footcite[p.~13]{silva2020}\n"),
-            [('Matches', '13'), ('Different page', '13'), ('Text differs', '13'), ('Not found', None), ('No PDF', None), ('Translated', None)])
-
-    def test_trecho_que_atravessa_paginas_e_cortes(self):
-        self.assertEqual(self.conferir("``a frequência continua a sua longa viagem pelo mundo acadêmico''\\footcite[p.~11--12]{silva2020}"), [('Matches', '11-12')])
-        self.assertEqual(self.conferir("``O projeto muda [...] longa viagem pelo mundo''\\footcite[p.~11]{silva2020}"), [('Matches', '11-12')])
-
-    def test_original_na_nota_e_o_que_se_compara(self):
-        inserir(self.banco, 'A free man thinks of nothing less than of death.', pagina=4)
-        self.assertEqual(self.conferir("``Um homem livre'' (Tradução nossa).\\footcite[Texto original: A free man thinks of nothing less than of death.]{silva2020}")[0][0], 'Matches')
-
-    def test_outra_edicao_ainda_localiza_e_avisa(self):
-        self.bib.write_text(BIB_TESTE.replace('2020}', '1999}').replace('silva2020', 'silva1999'), encoding='utf-8')
-        self.assertEqual(self.conferir("``O homem livre pensa pouco na norma.''\\footcite[p.~13]{silva1999}"), [('Other edition', '13')])
-
-    def test_diferencas_ignoram_pontuacao(self):
-        self.assertIn('No different words', L.diferencas_html('O homem, livre pensa', 'o homem livre pensa.'))
-        self.assertIn('sábio</span>', L.diferencas_html('o homem sábio', 'o homem livre'))
-
-
-class GravarNoBib(unittest.TestCase):
-    NOVA = '@book{novo2024,\n  author = {Novo, Autor},\n  title = {Obra {N}ova},\n}'
-
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.bib, self.copias = Path(self.tmp.name)/'referencias.bib', Path(self.tmp.name)/'copias'
-        self.bib.write_text(BIB_TESTE, encoding='utf-8')
-
-    def gravar(self, *textos):
-        return E.adicionar_ao_bib(textos, self.bib, self.copias)
-
-    def test_acrescenta_no_fim_guarda_copia_e_desfaz(self):
-        r = self.gravar(self.NOVA)
-        self.assertEqual(self.bib.read_text(), BIB_TESTE+'\n'+self.NOVA+'\n')
-        self.assertEqual((r['chaves'], r['copia'].read_text()), (['novo2024'], BIB_TESTE))
-        E.desfazer_adicao(r, self.bib)
-        self.assertEqual(self.bib.read_text(), BIB_TESTE)
-        self.assertEqual([p.name for p in self.bib.parent.iterdir() if p.is_file()], ['referencias.bib'])
-
-    def test_recusas_nao_mudam_nada(self):
-        for ruim in (self.NOVA[:-1], self.NOVA.replace('{N}', '{N'), self.NOVA.replace('novo2024', 'SILVA2020'), 'texto solto', ''):
-            with self.assertRaises(ValueError, msg=ruim):
-                self.gravar(ruim)
-            self.assertEqual(self.bib.read_text(), BIB_TESTE)
-        with self.assertRaises(ValueError):
-            self.gravar(self.NOVA, self.NOVA)
-        aberto = BIB_TESTE+'@book{aberta,\n title = {Sem fim'
-        self.bib.write_text(aberto)
-        with self.assertRaises(ValueError):
-            self.gravar(self.NOVA)
-        self.assertEqual(self.bib.read_text(), aberto)
-
-    def test_nao_desfaz_por_cima_de_edicao_sua(self):
-        r = self.gravar(self.NOVA)
-        editado = self.bib.read_text().replace('Obra', 'Minha obra')
-        self.bib.write_text(editado)
-        with self.assertRaises(ValueError):
-            E.desfazer_adicao(r, self.bib)
-        self.assertEqual(self.bib.read_text(), editado)
-
-    def test_mantem_windows_sem_quebra_final_permissao_e_atalho(self):
-        original = BIB_TESTE.rstrip().replace('\n', '\r\n').encode()
-        self.bib.write_bytes(original)
-        self.bib.chmod(0o640)
-        atalho = self.bib.with_name('atalho.bib')
-        atalho.symlink_to(self.bib)
-        E.adicionar_ao_bib([self.NOVA], atalho, self.copias)
-        novo = self.bib.read_bytes()
-        self.assertTrue(novo.startswith(original+b'\r\n'))
-        self.assertNotIn(b'\n', novo.replace(b'\r\n', b''))
-        self.assertTrue(atalho.is_symlink())
-        self.assertEqual(self.bib.stat().st_mode & 0o777, 0o640)
-
-    def test_outra_tiragem_da_mesma_edicao_e_a_mesma_obra(self):
-        campos = {'title': 'O Que é a Estatística', 'author': 'Ana Garcia', 'publisher': 'Atlas', 'edition': '3', 'year': '2010', 'translator': 'Clara Lima Rocha'}
-        obra = {'titulo': 'O que é a Estatística', 'autor': 'Garcia, Ana', 'editora': 'Atlas', 'edicao': '3', 'ano': '2022', 'tradutor': 'Rocha, Clara Lima'}
-        self.assertTrue(E.comparar(obra, campos))
-        for troca in ({'edicao': '4'}, {'edicao': ''}, {'editora': 'Editora B'}, {'tradutor': 'Prado, Davi'}, {'tradutor': ''}):
-            self.assertEqual(E.comparar({**obra, **troca}, campos), 0, troca)
-
-    def test_instituicao_com_virgulas_fica_protegida(self):
-        texto = B.entrada('x', {'autor': 'Department of Psychiatry, University, Orlando, USA; Ruffalo, Mark; Plinio; Grupo Alfa', 'titulo': 'T'})
-        self.assertIn('author = {{Department of Psychiatry, University, Orlando, USA} and Ruffalo, Mark and Plinio and {Grupo Alfa}},', texto)
-
-    def test_endereco_com_espaco_e_sublinhado(self):
-        m = E.metadados_bib({'titulo': 'A & B', 'url': 'https://x.org/a_b c.pdf', 'doi': '10.1/a_b'})
-        self.assertEqual((m['url'], m['doi'], m['titulo']), ('https://x.org/a_b%20c.pdf', '10.1/a_b', 'A \\& B'))
-
-
-class NucleoNovo(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.banco = banco_teste(self.tmp.name)
-        self.sinonimos = Path(self.tmp.name)/'s.txt'
-        self.sinonimos.write_text('treinamento, ensino, exercício\n', encoding='utf-8')
-        troca = patch('academic_research.words.SINONIMOS', self.sinonimos)
-        troca.start()
-        self.addCleanup(troca.stop)
-
-    def achar(self, texto, **k):
-        return [p['pdf_pag'] for p in sorted(N.buscar(texto, banco=self.banco, **k)['passagens'], key=lambda p: p['pdf_pag'])]
-
-    def test_hifen_e_espaco_sao_o_mesmo_na_frase(self):
-        inserir(self.banco, 'O custo-benefício existe.', pagina=1)
-        inserir(self.banco, 'O custo benefício existe.', pagina=2)
-        self.assertEqual(self.achar('"custo benefício"'), [1, 2])
-        self.assertEqual(self.achar('“custo-benefício”'), [1, 2])
-
-    def test_duas_palavras_do_mesmo_grupo_exigem_as_duas(self):
-        inserir(self.banco, 'Só treinamento aqui.', pagina=1)
-        inserir(self.banco, 'Treinamento e ensino aqui.', pagina=2)
-        self.assertEqual(self.achar('treinamento ensino'), [2])
-
-    def test_trecho_traz_frases_inteiras(self):
-        inserir(self.banco, 'Primeira frase da página. O treinamento melhora a nota. Última frase, sem relação.', pagina=1)
-        self.assertIn('O treinamento melhora a nota.', N.buscar('treinamento', banco=self.banco)['passagens'][0]['trecho'])
-
-    def test_numero_de_nota_colado_ao_ponto_encerra_a_frase(self):
-        inserir(self.banco, 'Texto anterior.7 O treinamento melhora a nota.22 Outra coisa que segue sem fim', pagina=1)
-        self.assertEqual(N.buscar('treinamento', banco=self.banco)['passagens'][0]['trecho'], 'O treinamento melhora a nota.22')
-
-    def test_autor_sem_acento_e_em_qualquer_ordem(self):
-        inserir(self.banco, 'O treinamento educa.', pagina=1)
-        with N.conectar(self.banco) as c:
-            c.execute("UPDATE obras SET autor='Ávila, Joana de' WHERE id=1")
-        self.assertEqual(self.achar('treinamento', filtros={'autor': 'joana avila'}), [1])
-
-    def test_cesta_antiga_e_migrada_sem_perda(self):
-        banco = Path(self.tmp.name)/'antigo.sqlite'
-        N.iniciar(banco)
-        with N.conectar(banco) as c:
-            c.execute('DROP TABLE cesta')
-            c.execute("CREATE TABLE cesta(id INTEGER PRIMARY KEY, obra_id INTEGER, pdf_pag INTEGER, impressa TEXT, trecho TEXT, "
-                      "anotacao TEXT DEFAULT '', obra TEXT, UNIQUE(obra_id,pdf_pag))")
-            c.execute("""INSERT INTO cesta VALUES(7,1,3,'13','trecho','nota','{"id": 1, "titulo": "X"}')""")
-        N.iniciar(banco)
-        N.iniciar(banco)
-        p, = N.cesta(banco)
-        self.assertEqual((p['id'], p['trecho'], p['anotacao'], p['impressa']), (7, 'trecho', 'nota', '13'))
+    def test_notas_contam_as_parafrases_e_chaves_todos_os_comandos(self):
+        self.escrever(main='Paráfrase.\\footcite{a} Outra.\\parencite[p.~2]{b,c}\n\\nocite{d}\n%\\cite{e}')
+        m = self.ler()
+        self.assertEqual((m.notas(), m.citacoes(), m.chaves()), (2, [], {'a', 'b', 'c', 'd'}))
 
 
 if __name__ == '__main__':

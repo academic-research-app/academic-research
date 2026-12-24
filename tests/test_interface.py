@@ -1,4 +1,5 @@
 """Flows of the window, the way the user goes through them."""
+import tempfile
 import threading
 import time
 import unittest
@@ -9,8 +10,11 @@ from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QMessageBox
 
+from academic_research import checking as L
 from academic_research import dialogs as D
+from academic_research import export as E
 from academic_research import core as N
+from academic_research import settings as S
 from academic_research.app import Janela, criar_atalho, identidade_aplicativo, tema_claro
 from tests.support import BIB_TESTE, CasoJanela, inserir
 
@@ -360,18 +364,302 @@ class Conferir(ComDialogo):
         self.assertEqual(self.w.achados.count(), 0)
         self.assertFalse(self.w.acoes_conferencia.isEnabled())
 
-    def test_livro_inteiro_mostra_primeiro_o_que_precisa_de_atencao(self):
-        (self.pasta/'capitulos').mkdir()
-        (self.pasta/'capitulos/um.tex').write_text(
-            "Diz: ``A frequência permanece além da norma.''\\footcite[p.~41]{silva2020}\n\n"
-            "E ``Outra linha para escolher bem''.\\footcite[p.~41]{silva2020}\n", encoding='utf-8')
+    def test_procura_so_numa_obra_e_oferece_o_acervo_todo(self):
+        inserir(self.banco, 'Outra frequência em outro livro.', obra=2)
+        self.w.mostrar_aba(2)
+        self.w.citacao.setPlainText('frequência permanece além da norma')
+        self.w.abrir_no_leitor(next(o for o in self.w.obras if o['id'] == 2))
+        self.esperar()
+        self.w.montar_menu_onde()
+        acoes = self.w.bt_onde.menu().actions()
+        self.assertEqual([a.text() for a in acoes if a.text()], ['In the whole library', 'Only in “Outra obra”, open on the right', f'Only in the works cited in “{self.pasta.name}”', 'Choose works…'])
+        acoes[1].trigger()                            # with the quotation already there, it is looked for at once
+        self.esperar()
+        self.assertEqual((self.w.achados.count(), self.w.bt_onde.text()), (0, 'Only in “Outra obra”  ▾'))
+        self.assertIn('This text was not found in “Outra obra”.', self.w.estado_conferencia.text())
+        self.w.bt_ampliar.click()
+        self.esperar()
+        self.assertEqual((self.w.achados.count(), self.w.bt_onde.text(), self.w.bt_ampliar.isHidden()), (1, 'In the whole library  ▾', True))
+
+        def marcar(d):
+            d.lista.item(0).setCheckState(Qt.Checked)
+            d.lista.item(1).setCheckState(Qt.Checked)
+            d.bt_principal.click()
+        self.dialogo(self.w.escolher_onde, marcar)
+        self.esperar()
+        self.assertEqual((self.w.bt_onde.text(), self.w.achados.count()), ('Only in 2 works  ▾', 1))
+
+    def test_procura_so_nas_obras_citadas(self):
+        with N.conectar(self.banco) as c:
+            c.execute('UPDATE obras SET no_livro=0')
+        (self.pasta/'um.tex').write_text('\\footcite{souza2021}', encoding='utf-8')
+        self.bib.write_text(BIB_TESTE+'@book{souza2021, author={Souza, Bruno}, title={Outra obra}, year={2021}}', encoding='utf-8')
+        self.w.obras = N.listar_obras(self.banco)
+        self.w.citacao.setPlainText('frequência permanece além da norma')
+        self.w.definir_onde('citadas')
+        self.esperar()
+        self.assertEqual((self.w.achados.count(), self.w.bt_ampliar.isHidden()), (0, False))
+
+
+class ConferirLivro(ComDialogo):
+    TEX = ("\\chapter{Um}\nDiz: ``A frequência permanece além da norma.''\\footcite[p.~41]{silva2020}\n\n"
+           "E ``Outra linha para escolher bem''.\\footcite[p.~41]{silva2020}\n\n"
+           "\\chapter{Dois}\n``A frequência volta aqui''\\footcite[p.~42]{silva2020} e ``frase de outro livro''\\footcite{souza2021}\n\\chapter{Vazio}\n")
+
+    def setUp(self):
+        super().setUp()
+        self.tex = self.pasta/'capitulos/um.tex'
+        self.tex.parent.mkdir()
+        self.tex.write_text(self.TEX, encoding='utf-8')
+        fora = tempfile.TemporaryDirectory()
+        self.addCleanup(fora.cleanup)
+        self.fora = Path(fora.name)
+        self.w.mostrar_aba(2)
+        self.esperar()
+
+    def linhas(self, coluna=0):
+        q = self.w.quadro_livro
+        return [q.topLevelItem(i).text(coluna) for i in range(q.topLevelItemCount())]
+
+    def conferir(self):
         self.w.bt_livro.click()
         self.esperar()
-        self.assertEqual([self.w.quadro_livro.topLevelItem(i).text(0) for i in range(2)], ['Text differs', 'Matches'])
-        self.w.quadro_livro.setCurrentItem(self.w.quadro_livro.topLevelItem(0))
+
+    def outro_manuscrito(self, nome='tese', bib='refs.bib', tex='\\documentclass{book}\\title{Minha tese}\\addbibresource{refs.bib}\n'):
+        pasta = self.fora/nome
+        pasta.mkdir()
+        (pasta/'tese.tex').write_text(tex+"``A frequência volta aqui''\\footcite[p.~42]{chavenova}", encoding='utf-8')
+        if bib:
+            (pasta/bib).write_text(BIB_TESTE.replace('silva2020', 'chavenova'), encoding='utf-8')
+        return pasta
+
+    def escolher(self, pasta, w=None, bib=''):
+        w = w or self.w
+        with patch('academic_research.app.QFileDialog.getExistingDirectory', return_value=str(pasta)), \
+                patch('academic_research.app.QFileDialog.getOpenFileName', return_value=(str(bib), '')) as pergunta:
+            w.escolher_manuscrito()
+            self.esperar(w)
+        return pergunta.called
+
+    def test_lista_antes_de_conferir_e_depois_primeiro_o_que_precisa_de_atencao(self):
+        self.assertTrue(self.w.modo_livro())
+        self.assertEqual((self.linhas(), self.w.bt_livro.text()), (['To check']*4, 'Check 4 quotations'))
+        self.conferir()
+        self.assertEqual((self.linhas(), self.w.bt_livro.text()), (['Text differs', 'No PDF', 'Matches', 'Matches'], 'Check again'))
+        self.assertEqual(self.w.estado_livro.text(), '1 needs attention, 2 match, 1 could not be checked.')
+        self.w.andar_passagem(1)                      # F3 goes through the quotations
         self.esperar()
-        self.assertIn('um.tex, line 3', self.w.detalhe_livro.toPlainText())
-        self.assertEqual(self.w.leitor.obra['id'], 1)
+        self.assertIn('silva2020 · Um · um.tex, line 4', self.w.detalhe_livro.toPlainText())
+        self.assertEqual((self.w.leitor.obra['id'], self.w.leitor.pagina), (1, 1))
+        self.w.copiar_o_que_estiver()
+        self.assertRegex(self.colado(), r'^"Outra linha para selecionar.*"\\footcite\[p\.~41\]\{silva2020\}$')
+
+    def test_so_um_capitulo_ou_uma_obra(self):
+        opcoes = lambda c: [(c.itemText(i), c.model().item(i).isEnabled()) for i in range(c.count())]
+        self.assertEqual(opcoes(self.w.capitulo), [('All chapters', True), ('Um (2)', True), ('Dois (2)', True), ('Vazio (0)', False)])
+        self.assertEqual(opcoes(self.w.obra_citada), [('All works', True), ('Silva, A frequência (3)', True), ('souza2021 (1)', True)])
+        self.w.obra_citada.setCurrentIndex(2)
+        self.assertEqual((self.linhas(1), self.w.bt_livro.text()), (['frase de outro livro'], 'Check 1 quotation'))
+        self.w.capitulo.setCurrentIndex(1)            # the work is not cited in that chapter: back to “all”
+        self.assertEqual((self.w.obra_citada.currentText(), len(self.linhas())), ('All works', 2))
+        self.conferir()
+        self.assertEqual(self.linhas(), ['Text differs', 'Matches'])
+        self.w.capitulo.setCurrentIndex(0)            # the rest is still to check, and the result of the chapter is kept
+        self.assertEqual(self.linhas(), ['Text differs', 'To check', 'To check', 'Matches'])
+        self.assertEqual(self.w.estado_livro.text(), '1 needs attention, 1 matches, 2 not checked yet.')
+
+    def test_volta_do_editor_mostra_o_que_mudou(self):
+        self.conferir()
+        self.w.quadro_livro.setCurrentItem(self.w.quadro_livro.topLevelItem(2))
+        self.esperar()
+        self.tex.write_text('Parágrafo novo.\n\n'+self.TEX.replace('escolher bem', 'selecionar'), encoding='utf-8')
+        self.w.acompanhar_manuscrito()
+        self.esperar()
+        self.assertEqual(self.linhas(), ['To check', 'No PDF', 'Matches', 'Matches'])
+        self.assertIn('um.tex, line 4', self.w.detalhe_livro.toPlainText())            # still selected, on its new line
+        self.conferir()
+        self.assertEqual(self.linhas(), ['No PDF', 'Matches', 'Matches', 'Matches'])
+
+    def test_parar_guarda_o_que_ja_foi_conferido(self):
+        libera, original = threading.Event(), L._julgar
+
+        def lento(cit, *a):
+            if cit['texto'].startswith('Outra'):
+                libera.wait(5)
+            return original(cit, *a)
+        with patch('academic_research.checking._julgar', lento):
+            self.w.bt_livro.click()
+            fim = time.monotonic()+5
+            while '1 of 4' not in self.w.estado_livro.text() and time.monotonic() < fim:
+                self.app.processEvents()
+            self.assertEqual((self.w.bt_livro.text(), self.w.capitulo.isEnabled(), self.w.bt_trocar.isEnabled()), ('Stop', False, False))
+            self.w.bt_livro.click()
+            libera.set()
+            self.esperar()
+        self.assertEqual(self.linhas(), ['Text differs', 'To check', 'To check', 'Matches'])
+        self.assertTrue(self.w.capitulo.isEnabled())
+
+    def test_erro_na_conferencia_avisa_e_libera(self):
+        with patch('academic_research.checking._julgar', side_effect=ValueError('database is busy')), patch.object(QMessageBox, 'warning') as aviso:
+            self.conferir()
+        self.assertIn('database is busy', aviso.call_args.args)
+        self.assertEqual((self.w.bt_livro.text(), self.w.bt_livro.isEnabled()), ('Check 4 quotations', True))
+
+    def test_falha_na_leitura_automatica_nao_abre_janela(self):
+        with patch('academic_research.manuscript.ler', side_effect=ValueError('no disk')), patch.object(QMessageBox, 'warning') as aviso:
+            self.w.acompanhar_manuscrito()
+            self.esperar()
+        self.assertEqual((aviso.called, self.w.estado_livro.text()), (False, 'no disk'))
+
+    def test_numeracao_corrigida_pede_conferencia_nova(self):
+        self.conferir()
+        self.w.quadro_livro.setCurrentItem(self.w.quadro_livro.topLevelItem(2))
+        self.esperar()
+        self.w.corrigir_daqui(1, 7)
+        self.assertEqual(self.linhas().count('To check'), 3)
+        self.conferir()
+        self.assertEqual(self.linhas(), ['Different page', 'Text differs', 'Different page', 'No PDF'])
+
+    def test_correcao_no_bib_pede_conferencia_so_daquela_obra(self):
+        self.conferir()
+        self.bib.write_text(BIB_TESTE+'@book{souza2021, author={Souza, Bruno}, title={Outra obra}, year={2021}}', encoding='utf-8')
+        self.w.acompanhar_manuscrito()
+        self.esperar()
+        self.assertEqual(self.linhas(), ['Text differs', 'To check', 'Matches', 'Matches'])
+        self.assertEqual(self.w.obra_citada.itemText(2), 'Souza, Outra obra (1)')
+
+    def test_troca_de_manuscrito_vale_no_app_inteiro_e_ao_reabrir(self):
+        self.conferir()
+        self.escolher(self.outro_manuscrito())
+        self.assertEqual((self.w.windowTitle(), self.w.rotulo_manuscrito.inteiro, self.linhas()), ('Minha tese', 'Minha tese', ['To check']))
+        self.assertIn('Copied citations use its .bib file', self.w.recado.texto.text())
+        self.conferir()
+        self.assertEqual(self.linhas(), ['Matches'])
+        self.buscar()
+        self.assertEqual(self.w.painel.ficha_bib.text(), '✓ chavenova')
+        self.w.bt_copiar.click()
+        self.assertIn('{chavenova}', self.colado())
+        self.w.close()
+        w = self.abrir()
+        self.esperar(w)
+        self.assertEqual((w.windowTitle(), [m['nome'] for m in w.manuscritos]), ('Minha tese', ['Minha tese', self.pasta.name]))
+        w.montar_menu_manuscritos()
+        w.bt_trocar.menu().actions()[1].trigger()
+        self.esperar(w)
+        self.assertEqual((E.BIB, w.windowTitle()), (self.bib, self.pasta.name))
+
+    def test_manuscrito_que_sumiu_sai_da_lista(self):
+        pasta = self.outro_manuscrito()
+        self.escolher(pasta)
+        self.w.usar_manuscrito(self.w.manuscritos[1])
+        self.esperar()
+        self.w.close()
+        (pasta/'refs.bib').unlink()
+        w = self.abrir()
+        self.esperar(w)
+        self.assertEqual((E.BIB, E.PASTA, len(w.manuscritos)), (self.bib, self.pasta, 1))
+        w.config.setValue('manuscritos', '[{"pasta": 3}')
+        w.close()
+        self.assertEqual([m['pasta'] for m in self.abrir().manuscritos], [str(self.pasta)])
+
+    def test_escolha_fica_nas_preferencias(self):
+        pasta = self.outro_manuscrito()
+        self.escolher(pasta)
+        self.assertEqual((S.load()['bib'], S.load()['manuscript']), (S.short(pasta/'refs.bib'), ''))
+        self.assertEqual(E.das_preferencias(), (pasta, pasta/'refs.bib'))
+        separada = self.outro_manuscrito('separada', None, '\\documentclass{book}\\addbibresource{../tese/refs.bib}\n')
+        self.escolher(separada)
+        self.assertEqual((S.load()['bib'], S.load()['manuscript']), (S.short(pasta/'refs.bib'), S.short(separada)))
+        self.assertEqual(E.das_preferencias(), (separada, pasta/'refs.bib'))
+
+    def test_sem_manuscrito_convida_a_escolher(self):
+        E.usar(self.fora, self.fora/'references.bib')
+        with patch.dict(S.values, bib='', manuscript=''):
+            self.w.close()
+            self.w.config.remove('conferir_modo')
+            self.w.config.remove('manuscritos')
+            w = self.abrir()
+            w.mostrar_aba(2)
+            self.assertEqual((w.modo_livro(), w.windowTitle()), (False, 'Academic Research'))
+            w.montar_menu_onde()
+            self.assertEqual(len([a for a in w.bt_onde.menu().actions() if a.text()]), 2)       # there are no “cited works” yet
+            w.bt_meu_livro.click()
+            self.esperar(w)
+            visiveis = lambda: (w.rotulo_manuscrito.inteiro, w.bt_escolher.isVisible(), w.bt_trocar.isVisible(), w.bt_livro.isEnabled())
+            self.assertEqual(visiveis(), ('No manuscript yet', True, False, False))
+            self.escolher(self.outro_manuscrito(), w)
+            self.assertEqual(visiveis(), ('Minha tese', False, True, True))
+
+    def test_so_a_pasta_escolhida_usa_o_bib_do_tex(self):
+        pasta = self.outro_manuscrito()
+        self.w.close()
+        with patch.dict(S.values, bib='', manuscript=str(pasta)):
+            E.usar(*E.das_preferencias())
+            w = self.abrir()
+            self.esperar(w)
+            self.assertEqual((E.BIB, S.values['bib'], w.windowTitle()), (pasta/'refs.bib', S.short(pasta/'refs.bib'), 'Minha tese'))
+
+    def test_pasta_sem_tex_sem_bib_ou_com_varios_documentos(self):
+        vazia = self.fora/'vazia'
+        vazia.mkdir()
+        self.escolher(vazia)
+        self.assertIn('No .tex files were found in “vazia”', self.w.recado.texto.text())
+        sem_bib = self.outro_manuscrito('sem-bib', None)
+        self.assertTrue(self.escolher(sem_bib))       # no way to know the .bib file: it asks, and giving up changes nothing
+        self.assertEqual(E.BIB, self.bib)
+        self.escolher(sem_bib, bib=self.bib)
+        self.assertEqual((E.PASTA.name, E.BIB), ('sem-bib', self.bib))
+        outra = self.outro_manuscrito('outra')
+
+        def segundo(d):
+            self.assertEqual([d.lista.item(i).text() for i in range(d.lista.count())], ['outra', 'sem-bib'])
+            d.bt_principal.click()
+        self.dialogo(lambda: self.escolher(self.fora), segundo)
+        self.assertEqual(E.PASTA, outra)
+
+    def test_le_todos_os_bib_do_manuscrito_e_grava_no_principal(self):
+        pasta = self.outro_manuscrito(tex='\\documentclass{book}\\addbibresource{refs.bib}\\addbibresource{mais.bib}\n')
+        (pasta/'mais.bib').write_text('@book{souza2021, author={Souza, Bruno}, title={Outra obra}, year={2021}}', encoding='utf-8')
+        self.escolher(pasta)
+        self.assertEqual(([b.name for b in E.bibs()], self.w.situacao(self.w.obras[1])['chave']), (['refs.bib', 'mais.bib'], 'souza2021'))
+        (pasta/'mais.bib').write_text('', encoding='utf-8')
+        self.assertFalse(self.w.situacao(self.w.obras[1])['existe'])
+        self.assertTrue(self.dialogo(lambda: self.w.adicionar_obras_ao_bib([self.w.obras[1]]), lambda d: d.bt_principal.click()))
+        self.assertIn('Saved to your .bib file', self.w.recado.texto.text())
+        self.w.usar_manuscrito(self.w.manuscritos[1])
+        self.w.recado.mostrar('x')
+        self.esperar()
+        self.assertEqual(self.bib.read_text(), BIB_TESTE)
+
+    def test_exportacao_nao_grava_por_cima_de_nenhum_manuscrito(self):
+        pasta = self.outro_manuscrito()
+        self.escolher(pasta)
+        self.w.usar_manuscrito(self.w.manuscritos[1])
+        self.esperar()
+        conhecidos = [m['pasta'] for m in self.w.manuscritos]
+        for alvo in (pasta/'tese.tex', pasta/'refs.bib', self.tex, self.bib):
+            antes = alvo.read_bytes()
+            with self.assertRaises(ValueError, msg=alvo):
+                D.gravar_exportacao(alvo, 'x', conhecidos)
+            self.assertEqual(alvo.read_bytes(), antes)
+        self.assertEqual(D.gravar_exportacao(pasta/'novo.tex', 'x', conhecidos).read_text(), 'x\n')
+
+    def test_so_parafrases_ou_nenhum_tex_explica(self):
+        self.tex.write_text('Uma paráfrase.\\footcite{silva2020}', encoding='utf-8')
+        self.w.acompanhar_manuscrito()
+        self.esperar()
+        self.assertIn('paraphrases', self.w.estado_livro.text())
+        self.assertFalse(self.w.bt_livro.isEnabled())
+        self.tex.unlink()
+        self.w.acompanhar_manuscrito()
+        self.esperar()
+        self.assertIn('There are no .tex files', self.w.estado_livro.text())
+
+    def test_modo_escolhido_volta_ao_reabrir(self):
+        self.w.bt_citacao.click()
+        self.w.close()
+        w = self.abrir()
+        self.assertEqual((w.modo_livro(), w.bt_citacao.isChecked()), (False, True))
 
 
 class AcervoEZotero(ComDialogo):
@@ -478,6 +766,15 @@ class AcervoEZotero(ComDialogo):
 
 
 class JanelaETema(ComDialogo):
+    def test_barra_do_leitor_nao_corta_os_nomes_dos_botoes(self):
+        painel = self.w.painel
+        botoes = painel.bt_sumario, painel.bt_neste
+        for largura, estilo in ((1500, Qt.ToolButtonTextBesideIcon), (980, Qt.ToolButtonIconOnly), (1500, Qt.ToolButtonTextBesideIcon)):
+            self.w.resize(largura, 700)
+            self.app.processEvents()
+            self.assertEqual([b.toolButtonStyle() for b in botoes], [estilo]*2, largura)
+            self.assertTrue(all(b.width() >= b.sizeHint().width() for b in botoes), largura)
+
     def test_geometria_zoom_e_divisor_voltam_ao_reabrir(self):
         self.w.divisor.setSizes([520, 760])
         self.w.divisor.splitterMoved.emit(520, 1)

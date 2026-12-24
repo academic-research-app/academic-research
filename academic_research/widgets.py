@@ -6,8 +6,8 @@ from pathlib import Path
 from PySide6.QtCore import QByteArray, QEvent, QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPalette, QPixmap, QTextDocument
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QLabel, QLayout, QListWidget,
-    QListWidgetItem, QPushButton, QSizePolicy, QStyle, QStyledItemDelegate, QToolButton)
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QHBoxLayout, QLabel, QLayout, QListWidget,
+    QListWidgetItem, QPushButton, QSizePolicy, QStyle, QStyledItemDelegate, QStyleOptionComboBox, QStylePainter, QToolButton)
 
 from .colors import (AVISO, AVISO_FUNDO, BORDA, CERTO, CERTO_FUNDO, DESTAQUE, DESTAQUE_CLARO,
     DESTAQUE_ESCURO, FUNDO, MARCA, PAPEL, SUAVE, TINTA)
@@ -23,9 +23,13 @@ QLineEdit, QSpinBox, QComboBox, QPlainTextEdit, QTextBrowser {{
   selection-background-color: #a9cdf7; selection-color: {TINTA}; }}
 QLineEdit:focus, QSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus {{ border: 1px solid {DESTAQUE}; }}
 QLineEdit#busca {{ font-size: 12pt; padding: 7px 10px; border-radius: 8px; }}
+QComboBox:disabled {{ color: #97a1ab; background: #f6f7f9; }}
 QComboBox::drop-down {{ border: 0; width: 24px; }}
 QComboBox::down-arrow {{ image: url("{ICONES}/down.svg"); width: 12px; height: 12px; }}
 QComboBox QAbstractItemView {{ background: {PAPEL}; border: 1px solid {BORDA}; outline: 0; }}
+Escolha QAbstractItemView::item {{ padding: 5px 6px; border: 0; }}
+Escolha QAbstractItemView::item:selected {{ background: {DESTAQUE_CLARO}; color: {TINTA}; }}
+Escolha QAbstractItemView::item:disabled {{ color: #97a1ab; }}
 QSpinBox::up-button, QSpinBox::down-button {{ border: 0; background: transparent; width: 20px; }}
 QSpinBox::up-arrow {{ image: url("{ICONES}/up.svg"); width: 10px; height: 10px; }}
 QSpinBox::down-arrow {{ image: url("{ICONES}/down.svg"); width: 10px; height: 10px; }}
@@ -181,9 +185,9 @@ def estado(widget, valor):
 
 class RotuloCurto(QLabel):
     """One-line text that shrinks with an ellipsis and shows the whole in the tooltip."""
-    def __init__(self, texto='', papel=None):
+    def __init__(self, texto='', papel=None, corte=Qt.ElideRight):
         super().__init__()
-        self.inteiro = ''
+        self.inteiro, self.corte = '', corte
         self.setTextFormat(Qt.PlainText)
         if papel:
             self.setProperty('papel', papel)
@@ -196,11 +200,48 @@ class RotuloCurto(QLabel):
         self._encurtar()
 
     def _encurtar(self):
-        super().setText(self.fontMetrics().elidedText(self.inteiro, Qt.ElideRight, max(20, self.width()-2)))
+        super().setText(self.fontMetrics().elidedText(self.inteiro, self.corte, max(20, self.width()-2)))
 
     def resizeEvent(self, evento):
         super().resizeEvent(evento)
         self._encurtar()
+
+
+class Escolha(QComboBox):
+    """Drop-down list that shrinks in a narrow column, but opens as wide as its contents."""
+    def __init__(self, nome):
+        super().__init__()
+        self.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.setMinimumContentsLength(8)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setAccessibleName(nome)
+        self.setItemDelegate(QStyledItemDelegate(self))    # the default one does not show which items are disabled
+        self.currentTextChanged.connect(self.setToolTip)
+
+    def preencher(self, itens):
+        """itens: [(text, value, can be chosen)]. Keeps the choice if it still exists; otherwise goes back to the first."""
+        atual = self.currentData()
+        self.blockSignals(True)
+        self.clear()
+        for texto, valor, pode in itens:
+            self.addItem(texto, valor)
+            self.model().item(self.count()-1).setEnabled(pode)
+        i = self.findData(atual)
+        self.setCurrentIndex(i if i > 0 and itens[i][2] else 0)
+        self.blockSignals(False)
+        self.setToolTip(self.currentText())
+        self.view().setMinimumWidth(min(620, max((self.fontMetrics().horizontalAdvance(t) for t, _, _ in itens), default=0)+44))
+
+    def paintEvent(self, evento):
+        """A long name ends in an ellipsis, without losing the count at the end: “Limitations of the… (9)”."""
+        tinta, opcao = QStylePainter(self), QStyleOptionComboBox()
+        self.initStyleOption(opcao)
+        tinta.drawComplexControl(QStyle.CC_ComboBox, opcao)
+        largura = self.style().subControlRect(QStyle.CC_ComboBox, opcao, QStyle.SC_ComboBoxEditField, self).width()-8
+        nome, abre, fim = self.currentText().rpartition(' (')
+        medida, fim = self.fontMetrics(), abre+fim if abre else ''
+        opcao.currentText = medida.elidedText(nome or self.currentText(), Qt.ElideRight, largura-medida.horizontalAdvance(fim))+fim
+        tinta.drawControl(QStyle.CE_ComboBoxLabel, opcao)
 
 
 class Fluxo(QLayout):

@@ -11,13 +11,41 @@ from . import core as N
 from . import tex as T
 from . import settings as S
 from .i18n import tr
-
-BIB = S.bib_file()
-MANUSCRITO = S.manuscript_folder()
+from .manuscript import Manuscrito, limpar_tex
 
 
-def pasta_do_manuscrito():
-    return MANUSCRITO or BIB.parent
+# ---------- manuscript in use ----------
+def ha_manuscrito():
+    """False until a .bib file or a manuscript folder is chosen."""
+    return bool(S.values['bib'] or S.values['manuscript'])
+
+
+def das_preferencias():
+    """(folder, .bib file) saved in the settings. Without a folder, the one of the .bib file is used."""
+    pasta, bib = S.manuscript_folder() or S.bib_file().parent, S.bib_file()
+    return Path(os.path.abspath(pasta)), Path(os.path.abspath(bib))
+
+
+# The folder of the .tex files, the .bib file that receives new works, and the others the TeX also uses (only read).
+PASTA, BIB = das_preferencias()
+OUTROS = ()
+
+
+def usar(pasta, bib, outros=()):
+    """Switches the manuscript that is checked and whose keys the citations use."""
+    global PASTA, BIB, OUTROS
+    PASTA, BIB = Path(pasta), Path(bib)
+    OUTROS = tuple(Path(b) for b in outros if Path(b).resolve() != BIB.resolve())
+
+
+def bibs():
+    return [BIB, *OUTROS]
+
+
+# ---------- reading the .bib file ----------
+ENTRADA = re.compile(r'@(\w+)\s*\{\s*([^,\s]+)\s*,')
+ESPACO = re.compile(r'[\s,]*(?:%[^\n]*\n[\s,]*)*')
+CAMPO = re.compile(r'(\w+)\s*=\s*')
 
 
 def entradas(texto):
@@ -26,22 +54,21 @@ def entradas(texto):
     resultado = []
     i = 0
     while i < len(texto):
-        m = re.search(r'@(\w+)\s*\{\s*([^,\s]+)\s*,', texto[i:])
+        m = ENTRADA.search(texto, i)
         if not m:
             break
-        i += m.end()
+        i = m.end()
         campos = {}
         while i < len(texto):
-            esp = re.match(r'[\s,]*(?:%[^\n]*\n[\s,]*)*', texto[i:])
-            i += esp.end()
+            i = ESPACO.match(texto, i).end()
             if i >= len(texto) or texto[i] == '}':
                 i += 1
                 break
-            f = re.match(r'(\w+)\s*=\s*', texto[i:])
+            f = CAMPO.match(texto, i)
             if not f:
                 i += 1
                 continue
-            i += f.end()
+            i = f.end()
             if i >= len(texto):
                 break
             inicio = texto[i]
@@ -203,8 +230,16 @@ def localizador(pagina):
 
 
 def ler_registros(bib=None):
-    bib = BIB if bib is None else bib
-    return entradas(bib.read_text(encoding='utf-8')) if bib.exists() else []
+    """Entries of the given .bib file or, without one, of all those of the manuscript in use."""
+    return [e for b in (bibs() if bib is None else [Path(bib)]) if b.exists() for e in entradas(b.read_text(encoding='utf-8'))]
+
+
+def nome_curto(chave, campos):
+    """“Garcia, The learning brain”: first author and title, to fit in a list."""
+    autor = re.split(r'\s+and\s+', campos.get('author') or campos.get('editor') or '')[0].strip()
+    if not autor.startswith('{'):                      # {World Health Organization} is a single name
+        autor = autor.split(',')[0] if ',' in autor else autor.split(' ')[-1]
+    return ', '.join(filter(None, (limpar_tex(autor), limpar_tex(campos.get('title') or '')))) or chave
 
 
 def resolver_chave(obra, registros, usadas):
@@ -260,13 +295,7 @@ def gerar(itens, bib=None, banco=None, **opcoes):
 
 def chaves_citadas(pasta=None):
     r"""Keys used in \footcite, \cite etc. in the .tex files of the manuscript (read only)."""
-    from .manuscript import arquivos_tex
-    chaves = set()
-    for arq in arquivos_tex(pasta or pasta_do_manuscrito()):
-        texto = re.sub(r'(?<!\\)%.*', '', arq.read_text(encoding='utf-8', errors='replace'))
-        for m in re.finditer(r'\\[a-zA-Z]*cite[a-zA-Z]*\*?((?:\[(?:[^\[\]{}]|\{[^{}]*\}|\[[^\]]*\])*\])*)\{([^{}]+)\}', texto):
-            chaves.update(k.strip() for k in m[2].split(',') if k.strip())
-    return chaves
+    return Manuscrito(pasta or PASTA).chaves()
 
 
 # ---------- saving to the .bib file ----------
@@ -291,7 +320,8 @@ def preparar_adicao(obras, bib=None):
 
 def adicionar_ao_bib(textos, bib=None, copias=None):
     """Adds entries to the end of the .bib file. Backs it up before and checks it after; nothing existing changes."""
-    bib = Path(BIB if bib is None else bib).resolve()  # follows symbolic links instead of replacing them
+    outras = [] if bib else [k for b in OUTROS for k, _ in ler_registros(b)]
+    bib = Path(bib or BIB).resolve()                   # follows symbolic links instead of replacing them
     copias = Path(copias or COPIAS)
     if not bib.exists():
         raise ValueError(tr('File not found: {path}').format(path=bib))
@@ -309,7 +339,7 @@ def adicionar_ao_bib(textos, bib=None, copias=None):
         limpo = re.sub(r'\\[{}]', '', t)
         if limpo.count('{') != limpo.count('}'):
             raise ValueError(tr('One of the entries has unbalanced braces { }. Nothing was saved.'))
-    conhecidas = {k.casefold() for k, _ in registros}
+    conhecidas = {k.casefold() for k in [*outras, *(k for k, _ in registros)]}
     for chave, _ in novas:
         if chave.casefold() in conhecidas:
             raise ValueError(tr('The key {key} already exists in your .bib file. Nothing was saved.').format(key=chave))
@@ -337,12 +367,12 @@ def adicionar_ao_bib(textos, bib=None, copias=None):
         tmp.replace(bib)
     finally:
         tmp.unlink(missing_ok=True)
-    return {'chaves': [k for k, _ in novas], 'copia': copia, 'gravado': depois}
+    return {'chaves': [k for k, _ in novas], 'copia': copia, 'gravado': depois, 'bib': bib}
 
 
 def desfazer_adicao(resultado, bib=None):
     """Goes back to the backup, only if nobody touched the file after it was saved."""
-    bib = Path(BIB if bib is None else bib).resolve()
+    bib = Path(bib or resultado['bib']).resolve()      # the one that was changed, even if the manuscript is now another
     if bib.read_bytes() != resultado['gravado']:
         raise ValueError(tr('Your .bib file has changed since then; to avoid losing anything, it will not be undone.'))
     tmp = bib.with_name(bib.name+'.undo')

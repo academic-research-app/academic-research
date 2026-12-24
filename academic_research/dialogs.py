@@ -133,7 +133,7 @@ class DialogoExportar(Dialogo):
         nome, _ = QFileDialog.getSaveFileName(self, tr('Save export'), str(pasta/f'{base}.{extensao}'), tr('File')+f' (*.{extensao})')
         if not nome:
             return
-        caminho = gravar_exportacao(nome, texto)
+        caminho = gravar_exportacao(nome, texto, [x for m in self.janela.manuscritos for x in (m['pasta'], m['bib'])])
         self.janela.config.setValue('pasta_exportacao', str(caminho.parent))
         self.janela.recado.mostrar(tr('File saved: {path}').format(path=caminho))
 
@@ -142,11 +142,11 @@ class DialogoExportar(Dialogo):
             self.preparar()
 
 
-def gravar_exportacao(nome, texto):
+def gravar_exportacao(nome, texto, manuscritos=()):
     caminho = Path(nome).resolve()
-    livro = E.pasta_do_manuscrito().resolve()
-    # The file chooser already asks before replacing; this protects only the live files of the manuscript.
-    if caminho == E.BIB.resolve() or caminho.exists() and caminho.suffix in ('.tex', '.bib') and caminho.is_relative_to(livro):
+    manuscritos = {Path(m).resolve() for m in (E.PASTA, *E.bibs(), *manuscritos)}
+    # The file chooser already asks before replacing; this protects only the live files of your manuscripts.
+    if caminho in manuscritos or caminho.exists() and caminho.suffix in ('.tex', '.bib') and any(map(caminho.is_relative_to, manuscritos)):
         raise ValueError(tr('This file is part of your manuscript. Choose another name so it is not replaced.'))
     tmp = caminho.with_name(caminho.name+'.novo')
     tmp.write_text(texto.rstrip()+'\n', encoding='utf-8')
@@ -267,6 +267,19 @@ class DialogoObras(Dialogo):
                 if self.lista.item(i).checkState() == Qt.Checked}
 
 
+class DialogoLista(Dialogo):
+    """Choose a single item."""
+    def __init__(self, janela, titulo, explica, itens, texto_botao):
+        super().__init__(janela, titulo, 560, 360)
+        self.lay.addWidget(C.rotulo(explica, quebra=True))
+        self.lista = QListWidget()
+        self.lista.addItems(itens)
+        self.lista.setCurrentRow(0)
+        self.lista.itemDoubleClicked.connect(lambda _: self.accept())
+        self.lay.addWidget(self.lista, 1)
+        self.rodape(texto_botao, self.accept)
+
+
 def readmitir_obras(janela):
     itens = sorted(O.obras_excluidas().items(), key=lambda x: x[1].casefold())
     if not itens:
@@ -282,7 +295,7 @@ def readmitir_obras(janela):
 
 
 ATALHOS = (
-    ('Ctrl+F', tr('Go to the search box')), ('F3  /  Shift+F3', tr('Next / previous passage')),
+    ('Ctrl+F', tr('Go to the search box')), ('F3  /  Shift+F3', tr('Next / previous passage or quotation')),
     ('Ctrl+C', tr('Copy the selection for LaTeX (in the reader)')), ('Ctrl+Shift+C', tr('Copy quotation: text + citation')),
     ('Ctrl+Alt+C', tr('Copy block quotation (in the reader)')), ('Ctrl+Alt+Shift+C', tr('Copy plain text (in the reader)')),
     ('Ctrl+D', tr('Add to basket')), (tr('Ctrl+wheel, Ctrl++, Ctrl+−'), tr('Zoom')), ('Ctrl+0', tr('Fit width')),
@@ -383,7 +396,8 @@ class DialogoPreferencias(Dialogo):
         idioma = self.idioma.currentData()
         mudou = idioma != S.values['language']
         S.save(language=idioma, bib=bib, manuscript=manuscrito, zotero=zotero, citation=modelo, quotes=self.aspas.currentData())
-        E.BIB, E.MANUSCRITO = S.bib_file(), S.manuscript_folder()
+        if E.das_preferencias() != (E.PASTA, E.BIB):
+            E.usar(*E.das_preferencias())
         A.ZOTERO, P.ZOTERO_STORAGE = S.zotero_folder()/'zotero.sqlite', S.zotero_folder()/'storage'
         self.janela.recado.mostrar(tr('Preferences saved. The new language appears when you open the application again.') if mudou
                                    else tr('Preferences saved.'))

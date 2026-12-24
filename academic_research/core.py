@@ -478,7 +478,8 @@ def trecho_parecido(a, b, minimo=.68):
     return (nota, max(0, inicio+primeiro.b-primeiro.a), min(len(b), inicio+ultimo.b+len(a)-ultimo.a))
 
 
-def conferir(texto, banco=BANCO, limite=15):
+def conferir(texto, banco=BANCO, limite=15, obras=None):
+    """Where the text appears, from the closest match down. `obras` limits the search to these identifiers."""
     alvo = normalizar(texto)
     if len(alvo.split()) < 3:
         raise ValueError(tr('Paste a passage with at least three words.'))
@@ -488,11 +489,12 @@ def conferir(texto, banco=BANCO, limite=15):
     amostra = sorted(set(palavras_alvo), key=len, reverse=True)[:8]
     correspondencias = []
     vistos = set()
+    so_nestas = '' if obras is None else f" AND p.obra_id IN ({','.join(str(int(o)) for o in obras)})"
     with conectar(banco) as c:
-        obras = {o['id']: dict(o) for o in c.execute('SELECT * FROM obras')}
+        fichas = {o['id']: dict(o) for o in c.execute('SELECT * FROM obras')}
         def examinar(expr, aproximada=False):
             sql = '''SELECT p.*, paginas_norm.texto AS norm FROM paginas_norm JOIN paginas p ON p.id=paginas_norm.rowid
-               WHERE paginas_norm MATCH ?'''
+               WHERE paginas_norm MATCH ?'''+so_nestas
             if aproximada:
                 sql += ' ORDER BY bm25(paginas_norm) LIMIT 600'
             for r in c.execute(sql, (expr,)):
@@ -519,7 +521,7 @@ def conferir(texto, banco=BANCO, limite=15):
                     recorte = original[palavras[ini][1]:palavras[fim-1][2]]
                 else:
                     recorte = original[:600]
-                o = obras[r['obra_id']]
+                o = fichas[r['obra_id']]
                 correspondencias.append({'obra': o, 'pdf_pag': r['pdf_pag'], 'impressa': pagina_impressa(c, o['id'], r['pdf_pag'], r['impressa'], o.get('confianca_pag') or 0), 'trecho': recorte, 'score': escore, 'exata': bool(exato)})
         examinar(' AND '.join('"'+r+'"' for r in amostra))
         if len(correspondencias) < limite:

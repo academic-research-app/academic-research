@@ -13,6 +13,7 @@ The button with the sliders, or <kbd>Ctrl</kbd>+<kbd>,</kbd>.
 
 - **Bibliography (.bib):** the file of your current work. If you type a new name in an existing folder, an empty file is created.
 - **Manuscript folder:** where the `.tex` files are. Leave it empty if they are next to the `.bib` file. Subfolders are included.
+  To go from one manuscript to another, it is easier to use **Switch** in the [Check](#check) tab, which changes both fields.
 - **Zotero data folder:** found automatically. Change it only if you use another one.
 - **Citation command:** choose one or write your own, with `PAGE` and `KEY` in the right places.
 - **Quotation marks:** <code>``…''</code> works in any document; the other two need the `csquotes` package.
@@ -97,14 +98,47 @@ You can copy the result or save it. The application refuses to write over the fi
 
 ## Check
 
-- **One quotation:** paste the text. The application shows which work and page it comes from, and what differs from the original.
-- **The whole manuscript:** **Check every quotation in my manuscript** compares each direct quotation of your `.tex` files with the PDFs. Those that need attention come first.
+**My manuscript** compares the direct quotations of your text with the PDFs. **One quotation** finds out where a passage comes from.
+Nothing is changed in your text.
+
+![Check tab with a manuscript, and the differences found in one quotation](images/en/check.png)
+
+### My manuscript
+
+The box at the top shows the manuscript in use. **Switch** lists the last ones, and **Choose another folder…** opens the folder of any other paper or thesis.
+The title, the chapters and the `.bib` file are read from the `.tex` files; the application asks only if it cannot find the `.bib` file, or if there is more than
+one manuscript in the folder. The choice applies to the whole application: copied citations, additions to the `.bib` file and the filter of the works you cite.
+
+The list shows all the direct quotations. To check only a part of them, choose a **chapter** (a section, in an article), a **cited work**, or both. The numbers in
+parentheses are the quotations in each one. The button says how many will be compared; during the check, it becomes **Stop**.
+
+| Status | What it means |
+|---|---|
+| **Matches** | The text is right, and so is the page, if the citation gives one |
+| **Text matches** | The text is right; the PDF does not show the printed page number, so check the page yourself |
+| **Different page** | The text is right, but on another page |
+| **Other edition** | The text is right, but the PDF is not the edition in your `.bib` file |
+| **Text differs** | Some words are different; they are marked below the list |
+| **Not found** | The text is not in the PDF of the cited work |
+| **No PDF**, **Translated**, **Too short** | It could not be checked; click to see why |
+
+Those that need attention come first. Click one to see the comparison and open the page of the PDF; <kbd>F3</kbd> goes to the next. After you correct the text in your
+editor, come back to the application: the list is already up to date, and the quotations you changed go back to **To check**.
 
 It understands text in quotation marks, `\enquote` and the environments `quote`, `quotation` and `displayquote`, followed by the usual citation commands of
 biblatex and natbib. Paraphrases are not checked. Translated quotations are skipped when the citation says `our translation`, unless the note
 includes `Original text: …`; then the original is compared.
 
-Not finding a passage does not prove that it is false: it may be another edition, another translation or a PDF that is only an image. Nothing is changed in your text.
+Files are read in the order of the main document, through `\input`, `\include`, `\subfile` and `\import`. Folders called `build`, `out`, `tmp`, `temp`, `old`,
+`backup`, `backups` or `archive`, and those that start with a dot or an underscore, are ignored. If the manuscript has several `.bib` files, all of them are read, and new
+entries go to the first.
+
+### One quotation
+
+Paste the text. The application shows which work and page it comes from, and what differs from the original. The button beside **Check** says where to look: in the whole
+library, in the open work, in the works you cite or in works chosen by hand.
+
+Not finding a passage does not prove that it is false: it may be another edition, another translation or a PDF that is only an image.
 
 ## Library
 

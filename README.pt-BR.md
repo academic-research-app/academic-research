@@ -32,10 +32,11 @@ A página é a **impressa** na publicação, que raramente é a mesma do arquivo
 
 ![Uma frase selecionada no PDF, com as opções para copiar a citação](docs/images/pt-BR/selection.png)
 
-**Confere as citações do manuscrito inteiro.** Lê os seus arquivos `.tex`, procura cada citação direta no PDF citado e
-mostra quais conferem, quais indicam a página errada e quais diferem do original, palavra por palavra.
+**Confere as citações do seu manuscrito.** Lê os seus arquivos `.tex`, procura cada citação direta no PDF citado e
+mostra quais conferem, quais indicam a página errada e quais diferem do original, palavra por palavra. Confira o texto todo,
+um capítulo ou uma obra citada, e alterne entre os seus artigos e a sua tese quando precisar.
 
-![Tabela das citações com a situação de cada uma e as diferenças entre o manuscrito e o PDF](docs/images/pt-BR/check.png)
+![O manuscrito em uso, os filtros por seção e por obra, a situação de cada citação e as diferenças para o PDF](docs/images/pt-BR/check.png)
 
 **Trabalha com o seu arquivo `.bib`.** Reconhece as obras que já estão lá, quaisquer que sejam as chaves (inclusive as do Better BibTeX).
 O que falta só é acrescentado depois que você revisa, com cópia de segurança e botão de desfazer.

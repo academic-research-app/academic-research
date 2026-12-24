@@ -32,10 +32,11 @@ The page is the one **printed** in the publication, which is rarely the page num
 
 ![A sentence selected in the PDF, with the options to copy the quotation](docs/images/en/selection.png)
 
-**Checks the quotations of your whole manuscript.** It reads your `.tex` files, finds each direct quotation in the cited PDF and
-tells you which ones match, which cite the wrong page and which differ from the original, word by word.
+**Checks the quotations of your manuscript.** It reads your `.tex` files, finds each direct quotation in the cited PDF and
+tells you which ones match, which cite the wrong page and which differ from the original, word by word. Check the whole text,
+one chapter or one cited work, and switch between your papers and your thesis whenever you need.
 
-![Table of quotations with their status, and the differences between the manuscript and the PDF](docs/images/en/check.png)
+![The manuscript in use, the filters by section and by work, the status of each quotation and the differences from the PDF](docs/images/en/check.png)
 
 **Works with your `.bib` file.** It recognizes the works you already have there, whatever the citation keys (Better BibTeX included).
 Missing entries are added only after you review them, with a backup and an undo button.
@@ -106,7 +107,8 @@ columns are in Portuguese, the language the application was born in; comments an
 | `core.py`, `words.py` | Search, basket and page numbers, on SQLite FTS5 |
 | `indexer.py`, `zotero.py` | Reading of Zotero and of the PDFs |
 | `pdf_text.py`, `tex.py` | Selection and conversion to LaTeX |
-| `export.py`, `bibtex.py`, `manuscript.py` | `.bib` file, export and quotation check |
+| `export.py`, `bibtex.py` | `.bib` file and export |
+| `manuscript.py`, `checking.py` | Reading of the manuscript and quotation check |
 
 [Issues](https://github.com/DiegoRibeirodeSouza/academic-research/issues) and pull requests are welcome, in English or Portuguese.
 
