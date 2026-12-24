@@ -3,7 +3,7 @@
 What changed for whoever uses Academic Research, newest first. Version numbers follow [Semantic Versioning](https://semver.org).
 Packages are on the [releases page](https://github.com/DiegoRibeirodeSouza/academic-research/releases).
 
-## Unreleased
+## 1.2.0 – 2026-12-23
 
 ### Added
 
