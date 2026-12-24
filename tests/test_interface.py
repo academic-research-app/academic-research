@@ -229,8 +229,8 @@ class Cesta(ComDialogo):
         self.encher()
         self.w.adicionar()
         self.assertIn('already in the basket', self.w.recado.texto.text())
-        self.assertEqual(self.w.abas.tabText(1), 'Basket (2)')
-        self.w.mostrar_aba(1)
+        self.assertEqual(self.w.abas.tabText(2), 'Basket (2)')
+        self.w.mostrar_aba(2)
         self.w.lista_cesta.setCurrentRow(0)
         self.w.nota_cesta.setPlainText('abrir o capítulo')
         self.w.pagina_cesta.setText('xii')
@@ -251,7 +251,7 @@ class Cesta(ComDialogo):
 
     def test_ordem_remover_e_desfazer(self):
         self.encher()
-        self.w.mostrar_aba(1)
+        self.w.mostrar_aba(2)
         self.w.lista_cesta.setCurrentRow(1)
         ids = [p['id'] for p in N.cesta(self.banco)]
         self.w.mover_cesta(-1)
@@ -263,7 +263,7 @@ class Cesta(ComDialogo):
 
     def test_pagina_corrigida_na_cesta_vale_no_leitor_e_na_copia(self):
         self.encher()
-        self.w.mostrar_aba(1)
+        self.w.mostrar_aba(2)
         self.w.lista_cesta.setCurrentRow(0)
         self.w.pagina_cesta.setText('80-81')
         self.w.gravar_detalhes_cesta()
@@ -347,7 +347,7 @@ class Bibliografia(ComDialogo):
 
 class Conferir(ComDialogo):
     def test_acha_mostra_diferenca_e_copia_o_original(self):
-        self.w.mostrar_aba(2)
+        self.w.mostrar_aba(3)
         self.w.citacao.setPlainText("``A frequência permanece depois da norma''\\footcite[p.~2]{x}")
         self.w.bt_conferir.click()
         self.esperar()
@@ -367,7 +367,7 @@ class Conferir(ComDialogo):
 
     def test_procura_so_numa_obra_e_oferece_o_acervo_todo(self):
         inserir(self.banco, 'Outra frequência em outro livro.', obra=2)
-        self.w.mostrar_aba(2)
+        self.w.mostrar_aba(3)
         self.w.citacao.setPlainText('frequência permanece além da norma')
         self.w.abrir_no_leitor(next(o for o in self.w.obras if o['id'] == 2))
         self.esperar()
@@ -415,7 +415,7 @@ class ConferirLivro(ComDialogo):
         fora = tempfile.TemporaryDirectory()
         self.addCleanup(fora.cleanup)
         self.fora = Path(fora.name)
-        self.w.mostrar_aba(2)
+        self.w.mostrar_aba(3)
         self.esperar()
 
     def linhas(self, coluna=0):
@@ -591,7 +591,7 @@ class ConferirLivro(ComDialogo):
             self.w.config.remove('conferir_modo')
             self.w.config.remove('manuscritos')
             w = self.abrir()
-            w.mostrar_aba(2)
+            w.mostrar_aba(3)
             self.assertEqual((w.modo_livro(), w.windowTitle()), (False, 'Academic Research'))
             w.montar_menu_onde()
             self.assertEqual(len([a for a in w.bt_onde.menu().actions() if a.text()]), 2)       # there are no “cited works” yet
@@ -676,7 +676,7 @@ class ConferirLivro(ComDialogo):
 
 class AcervoEZotero(ComDialogo):
     def test_filtra_abre_e_pesquisa_nele(self):
-        self.w.mostrar_aba(3)
+        self.w.mostrar_aba(4)
         self.w.filtro_acervo.setText('frequencia 2020')
         visiveis = [i for i in range(2) if not self.w.acervo.topLevelItem(i).isHidden()]
         self.assertEqual(len(visiveis), 1)
@@ -724,7 +724,7 @@ class AcervoEZotero(ComDialogo):
                     self.esperar()
                     self.w.verificar_fontes()             # same signature: does not check again
                     self.esperar()
-                self.assertEqual((conferir.call_count, self.w.abas.tabText(3)), (1, aba))
+                self.assertEqual((conferir.call_count, self.w.abas.tabText(4)), (1, aba))
 
     def test_atualizacao_unica_com_busca_ao_mesmo_tempo_e_erro(self):
         libera = threading.Event()
@@ -743,7 +743,7 @@ class AcervoEZotero(ComDialogo):
             while self.w.lista.count() != 2 and time.monotonic() < fim:
                 self.app.processEvents()
             self.assertEqual((self.w.lista.count(), len(chamadas)), (2, 1))
-            self.assertEqual(self.w.abas.tabText(3), 'Library 40%')
+            self.assertEqual(self.w.abas.tabText(4), 'Library 40%')
             libera.set()
             self.esperar()
         self.assertIn('1 could not be read', self.w.recado.texto.text())
@@ -819,7 +819,7 @@ class JanelaETema(ComDialogo):
         self.buscar()
         self.w.adicionar()
         self.w.resize(1024, 640)
-        for aba in range(4):
+        for aba in range(5):
             self.w.mostrar_aba(aba)
             self.app.processEvents()
             for b in self.w.abas.currentWidget().findChildren(type(self.w.bt_buscar)):

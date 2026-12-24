@@ -18,7 +18,10 @@ FILE = DATA/'settings.json'
 CITATIONS = (r'\autocite[PAGE]{KEY}', r'\parencite[PAGE]{KEY}', r'\footcite[PAGE]{KEY}', r'\textcite[PAGE]{KEY}',
              r'\cite[p.~PAGE]{KEY}', r'\citep[p.~PAGE]{KEY}', r'\footcite[p.~PAGE]{KEY}')
 # folders and files: PDFs outside Zotero, one path per line. use_zotero: 'yes', 'no' or, until the user chooses, ''.
-DEFAULTS = {'language': '', 'use_zotero': '', 'zotero': '', 'folders': '', 'files': '', 'bib': '', 'manuscript': '', 'citation': CITATIONS[0], 'quotes': 'tex'}
+# contributor: name of one more role in the reference data (Illustrator…); contributor_as: how it is written in the .bib file (Illustrated by),
+# and after semicolons other ways it may be printed in the document.
+DEFAULTS = {'language': '', 'use_zotero': '', 'zotero': '', 'folders': '', 'files': '', 'bib': '', 'manuscript': '', 'citation': CITATIONS[0], 'quotes': 'tex',
+            'contributor': '', 'contributor_as': ''}
 
 
 def load():
@@ -34,6 +37,12 @@ values = load()
 
 def get(name):
     return values[name] or DEFAULTS[name]
+
+
+def contributor():
+    """(name of the role, [ways of writing it]) of the additional contributor, or ('', [])."""
+    name, forms = values['contributor'].strip(), [f.strip() for f in values['contributor_as'].split(';') if f.strip()]
+    return (name, forms or [name]) if name else ('', [])
 
 
 def save(**changes):

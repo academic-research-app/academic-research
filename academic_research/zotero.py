@@ -41,7 +41,7 @@ def metadados(z, chave):
         # Stored in Zotero, or a linked file with an absolute path.
         caminho = P.ZOTERO_STORAGE / k / path[len("storage:"):] if path.startswith("storage:") else Path(path)
         if caminho.is_absolute() and caminho.exists():
-            m["pdf"] = str(caminho)
+            m["pdf"], m["anexo"] = str(caminho), k
             break
     return m
 

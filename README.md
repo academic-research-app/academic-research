@@ -32,9 +32,14 @@ The page is the one **printed** in the publication, which is rarely the page num
 
 ![A sentence selected in the PDF, with the options to copy the quotation](docs/images/en/selection.png)
 
+**Keeps what you highlight.** Paint a passage in one of eight colors, add a note, and find it later by word, color or work, next to the highlights
+you already made in Zotero. The PDF file is not changed.
+
+![Highlights in three colors, with a note, and the passage painted on the page](docs/images/en/highlights.png)
+
 **Checks the quotations of your manuscript.** It reads your `.tex` files, finds each direct quotation in the cited PDF and
 tells you which ones match, which cite the wrong page and which differ from the original, word by word. Check the whole text,
-one chapter or one cited work, and switch between your papers and your thesis whenever you need.
+one chapter or one cited work, and switch between your papers and your thesis whenever you need. Paraphrases are shown beside the cited page, for you to judge.
 
 ![The manuscript in use, the filters by section and by work, the status of each quotation and the differences from the PDF](docs/images/en/check.png)
 

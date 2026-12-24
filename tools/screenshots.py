@@ -20,6 +20,7 @@ from PySide6.QtWidgets import QApplication
 
 from academic_research import dialogs as D
 from academic_research import export as E
+from academic_research import highlights as H
 from academic_research import indexer as A
 from academic_research import settings as S
 from academic_research.app import Janela, identidade_aplicativo, tema_claro
@@ -32,6 +33,8 @@ app = QApplication([])
 identidade_aplicativo(app)
 tema_claro(app)
 A.atualizar()
+for p in H.listar():
+    H.remover(p['grifo'])
 config = S.DATA/'screenshots.ini'
 config.unlink(missing_ok=True)
 w = Janela(config=config)
@@ -98,23 +101,51 @@ choose('Relationships', '2')
 shot('search')
 select(['A', 'large', 'study'], ['at', '79%'])
 shot('selection')
+# Highlights, with a note in the interface language as the third argument.
+notes = sys.argv[3:] or ['Compare with the rates before the pandemic.']
+for query, title, page, first, last, color in (
+        ('burnout healthcare', 'Relationships', '2', ['that', 'nearly', 'three'], ['burnout', '(16).'], '#5fb236'),
+        ('burnout healthcare', 'Relationships', '2', ['A', 'large', 'study'], ['at', '79%'], '#ffd400'),
+        ('limitation questionnaire', 'Occupational', '13', ['A', 'limitation', 'of'], ['self-assessment', 'questionnaires,'], '#2ea8e5')):
+    w.pesquisar(query)
+    wait()
+    choose(title, page)
+    wait()
+    select(first, last)
+    w.grifos.grifar(color)
+    if color == '#ffd400':
+        marked = w.leitor.grifo_atual
+w.mostrar_aba(1)
+w.grifos.bt_todas.click()
+w.grifos.lista.setCurrentRow(next(i for i, p in enumerate(w.grifos.lista.passagens()) if p['grifo'] != marked))
+wait()
+w.grifos.lista.setCurrentRow(next(i for i, p in enumerate(w.grifos.lista.passagens()) if p['grifo'] == marked))
+wait(5)
+w.grifos.nota.setPlainText(notes[0])
+shot('highlights')
+w.mostrar_aba(0)
 for query, title, page in (('burnout healthcare', 'Relationships', '2'), ('burnout definition', 'Harmonized', '99'), ('limitation questionnaire', 'Occupational', '13')):
     w.pesquisar(query)
     wait()
     choose(title, page)
     wait()
     w.adicionar()
-w.abas.setCurrentIndex(1)
+w.mostrar_aba(2)
 wait(5)                       # until the notice at the bottom disappears
 w.lista_cesta.setCurrentRow(2)
 wait()
 w.nota_cesta.setPlainText(sys.argv[2] if len(sys.argv) > 2 else 'Use it in the limitations section.')
 shot('basket')
-w.abas.setCurrentIndex(2)
+w.mostrar_aba(3)
 w.conferir_livro()
 wait()
 w.quadro_livro.setCurrentItem(w.quadro_livro.topLevelItem(1))
 shot('check')
+w.mudar_tipo(True)
+w.conferir_livro()
+wait()
+w.quadro_livro.setCurrentItem(w.quadro_livro.topLevelItem(0))
+shot('paraphrases')
 dialog('sources', lambda: D.DialogoFontes(w).exec())
 dialog('preferences', lambda: D.DialogoPreferencias(w).exec())
 new = [o for o in w.obras if not E.situacao(o, w.registros())['existe']]

@@ -4,13 +4,14 @@ import re
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QEvent, QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPalette, QPixmap, QTextDocument
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPalette, QPen, QPixmap, QTextDocument
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QHBoxLayout, QLabel, QLayout, QListWidget,
-    QListWidgetItem, QPushButton, QSizePolicy, QStyle, QStyledItemDelegate, QStyleOptionComboBox, QStylePainter, QToolButton)
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QHBoxLayout, QLabel, QLayout, QListWidget, QVBoxLayout,
+    QListWidgetItem, QPushButton, QSizePolicy, QStyle, QStyledItemDelegate, QStyleOptionComboBox, QStylePainter, QToolButton, QWidget)
 
 from .colors import (AVISO, AVISO_FUNDO, BORDA, CERTO, CERTO_FUNDO, DESTAQUE, DESTAQUE_CLARO,
     DESTAQUE_ESCURO, FUNDO, MARCA, PAPEL, SUAVE, TINTA)
+from .highlights import CORES, PADRAO, cor_proxima
 from .i18n import tr
 
 ICONES = (Path(__file__).resolve().parent/'icons').as_posix()
@@ -52,6 +53,7 @@ QToolButton::menu-indicator {{ image: none; }}
 QToolButton[plano="true"] {{ background: transparent; border-color: transparent; padding: 5px; }}
 QToolButton[plano="true"]:hover {{ background: #e4e9ee; }}
 QToolButton[plano="true"]:checked {{ background: {DESTAQUE_CLARO}; }}
+QToolButton[ficha="true"]:checked {{ background: {DESTAQUE_CLARO}; border-color: #9dbdd6; }}
 QToolButton[ficha="true"] {{ border-radius: 11px; padding: 2px 10px; background: #e9edf1; border-color: #e9edf1; }}
 QToolButton[ficha="true"]:hover {{ border-color: #b4c1cd; }}
 QToolButton[ficha="true"][estado="ligada"] {{ background: {DESTAQUE_CLARO}; border-color: {DESTAQUE_CLARO}; color: {DESTAQUE_ESCURO}; }}
@@ -64,7 +66,7 @@ QTreeWidget::item:hover {{ background: #f3f7fa; }}
 QTreeWidget::item:selected {{ background: {DESTAQUE_CLARO}; color: {TINTA}; }}
 QHeaderView::section {{ background: #f7f9fa; color: {SUAVE}; border: 0; border-bottom: 1px solid {BORDA}; padding: 5px 6px; }}
 QTabWidget::pane {{ border: 0; }}
-QTabBar::tab {{ background: transparent; color: {SUAVE}; padding: 8px 13px; border: 0; border-bottom: 3px solid transparent; }}
+QTabBar::tab {{ background: transparent; color: {SUAVE}; padding: 8px 10px; border: 0; border-bottom: 3px solid transparent; }}
 QTabBar::tab:hover {{ color: {TINTA}; background: #e8edf1; }}
 QTabBar::tab:selected {{ color: {DESTAQUE_ESCURO}; border-bottom-color: {DESTAQUE}; font-weight: 600; }}
 QSplitter::handle:horizontal {{ background: transparent; width: 7px; }}
@@ -90,6 +92,9 @@ QFrame#cartao {{ background: {PAPEL}; border: 1px solid {BORDA}; border-radius: 
 QFrame#barraSelecao {{ background: #26323e; border-radius: 8px; }}
 QFrame#barraSelecao QToolButton {{ background: transparent; border: 0; color: white; padding: 6px 10px; }}
 QFrame#barraSelecao QToolButton:hover {{ background: #3b4a59; }}
+QToolButton[cor="true"] {{ background: transparent; border: 0; padding: 0; }}
+QToolButton[cor="true"]:hover, QFrame#barraSelecao QToolButton[cor="true"]:hover {{ background: transparent; }}
+QFrame#barraSelecao QToolButton[cor="true"] {{ padding: 0; }}
 QFrame#recado {{ background: #26323e; border-radius: 8px; }}
 QFrame#recado QLabel {{ color: white; }}
 QFrame#recado QToolButton {{ background: transparent; border: 0; color: #9fd0f5; font-weight: 600; padding: 4px 8px; }}
@@ -106,6 +111,7 @@ _TRACOS = {
     'filtro': 'M4 5h16l-6 8v6l-4-2v-4z', 'ajuda': 'M9 9a3 3 0 1 1 4 3c-1 .5-1 1-1 2M12 18h.01',
     'livro': 'M4 5q4-2 8 1 4-3 8-1v14q-4-2-8 1-4-3-8-1zM12 6v14', 'lupa': 'M10.500 4a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13M15.500 15.500L20 20',
     'ajustes': 'M4 7h9M17 7h3M4 17h3M11 17h9M13 7a2 2 0 1 0 4 0a2 2 0 1 0-4 0M7 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0',
+    'caneta': 'M4 20h7M8 16l-3-3L15 3l5 5-9 9zM12 6l5 5',
     'opcoes': 'M5 12h.01M12 12h.01M19 12h.01', 'fechar': 'M6 6l12 12M18 6L6 18'}
 
 
@@ -181,6 +187,66 @@ def estado(widget, valor):
         widget.setProperty('estado', valor)
         widget.style().unpolish(widget)
         widget.style().polish(widget)
+
+
+class PontoCor(QToolButton):
+    """Round button of a highlight colour; the one in use has a ring."""
+    def __init__(self, cor, acao, dica='', escuro=False):
+        super().__init__()
+        self.cor, self.escuro = cor, escuro
+        self.setProperty('cor', True)
+        self.setFixedSize(27, 27)
+        self.setCheckable(True)
+        self.setAutoRaise(True)
+        self.setFocusPolicy(Qt.NoFocus if escuro else Qt.TabFocus)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip(dica or CORES[cor])
+        self.setAccessibleName(CORES[cor])
+        self.clicked.connect(lambda *_: acao(cor))
+
+    def paintEvent(self, _):
+        tinta = QPainter(self)
+        tinta.setRenderHint(QPainter.Antialiasing)
+        meio, forte = QRectF(self.rect()).center(), self.underMouse() or self.hasFocus()
+        if self.isChecked() or forte:
+            tinta.setPen(QPen(QColor('white' if self.escuro else TINTA) if self.isChecked() else QColor('#8fa0b0'), 1.8))
+            tinta.setBrush(Qt.NoBrush)
+            tinta.drawEllipse(meio, 11, 11)
+        tinta.setPen(Qt.NoPen)
+        tinta.setBrush(QColor(self.cor))
+        tinta.setOpacity(1. if self.isEnabled() else .35)
+        tinta.drawEllipse(meio, 7.5, 7.5)
+
+
+def bolinha(cor):
+    """Icon of a highlight colour, for menus."""
+    pix = QPixmap(32, 32)
+    pix.fill(Qt.transparent)
+    tinta = QPainter(pix)
+    tinta.setRenderHint(QPainter.Antialiasing)
+    tinta.setPen(Qt.NoPen)
+    tinta.setBrush(QColor(cor))
+    tinta.drawEllipse(4, 4, 24, 24)
+    tinta.end()
+    return QIcon(pix)
+
+
+class Paleta(QHBoxLayout):
+    """The highlight colours side by side; only one is in use."""
+    def __init__(self, acao, escuro=False, dica='{color}'):
+        super().__init__()
+        self.setSpacing(1)
+        self.pontos = {cor: PontoCor(cor, acao, dica.format(color=nome), escuro) for cor, nome in CORES.items()}
+        for p in self.pontos.values():
+            self.addWidget(p)
+
+    def usar(self, cor):
+        for c, p in self.pontos.items():
+            p.setChecked(cor is not None and c == cor_proxima(cor))
+
+    def habilitar(self, sim):
+        for p in self.pontos.values():
+            p.setEnabled(sim)
 
 
 class RotuloCurto(QLabel):
@@ -404,7 +470,9 @@ class CartaoDelegate(QStyledItemDelegate):
         tinta.fillRect(r, QColor('#eef5fb') if ativo else QColor('#f7f9fb') if option.state & QStyle.State_MouseOver else QColor(PAPEL))
         if option.state & QStyle.State_Selected and not ativo:
             tinta.fillRect(r, QColor('#f4f8fc'))
-        if ativo:
+        if p.get('cor'):
+            tinta.fillRect(QRect(r.left(), r.top()+(0 if ativo else 6), 6 if ativo else 5, r.height()-(0 if ativo else 12)), QColor(p['cor']))
+        elif ativo:
             tinta.fillRect(QRect(r.left(), r.top(), 4, r.height()), QColor(DESTAQUE))
         tinta.setPen(QColor('#e4e8ec'))
         tinta.drawLine(r.bottomLeft(), r.bottomRight())
@@ -435,6 +503,8 @@ class CartaoDelegate(QStyledItemDelegate):
             partes.insert(0, tr('Identical text') if p['exata'] else tr('{percent} similar').format(percent=f"{p['score']:.0%}"))
         elif p.get('perto') is False:
             partes.append(tr('words far apart'))
+        if p.get('zotero'):
+            partes.append('Zotero')
         tinta.setPen(QColor(SUAVE))
         tinta.drawText(QRectF(x, y, larg, medida.height()+2), Qt.AlignVCenter | Qt.AlignLeft,
                        medida.elidedText(' · '.join(partes), Qt.ElideRight, larg))
@@ -546,15 +616,25 @@ class Recado(QFrame):
 class BarraSelecao(QFrame):
     """Actions next to the text selected in the reader."""
     pedido = Signal(str)
+    grifar = Signal(str)                  # colour
 
     def __init__(self, leitor):
         super().__init__(leitor.viewport())
         self.leitor = leitor
         self.setObjectName('barraSelecao')
         self.setCursor(Qt.ArrowCursor)
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(4, 3, 4, 3)
+        fora = QVBoxLayout(self)
+        fora.setContentsMargins(4, 4, 4, 3)
+        fora.setSpacing(1)
+        cores = QHBoxLayout()
+        cores.setContentsMargins(6, 0, 6, 0)
+        self.paleta = Paleta(self.grifar.emit, True, tr('Highlight: {color} (Ctrl+H repeats the last colour)'))
+        cores.addLayout(self.paleta)
+        cores.addStretch(1)
+        fora.addLayout(cores)
+        lay = QHBoxLayout()
         lay.setSpacing(1)
+        fora.addLayout(lay)
         self.botoes = {}
         for chave, texto, dica in (('curta', tr('Copy quotation'), tr('Text in quotation marks with its citation (Ctrl+Shift+C)')),
                                    ('tex', tr('Copy text'), tr('Text only, ready for LaTeX (Ctrl+C)')),
@@ -599,4 +679,67 @@ class BarraSelecao(QFrame):
         y = max(4, min(y, vista.bottom()-self.height()-4))
         x = max(4, min(r.center().x()-self.width()/2, vista.right()-self.width()-4))
         self.move(int(x), int(y))
+        self.raise_()
+
+
+class BarraGrifo(QFrame):
+    """What can be done with the highlight clicked on the page: change the colour, write a note, use it or remove it."""
+    pedido = Signal(str)
+    colorir = Signal(str)
+
+    def __init__(self, leitor):
+        super().__init__(leitor.viewport())
+        self.leitor, self.ident = leitor, None
+        self.setObjectName('barraSelecao')
+        self.setCursor(Qt.ArrowCursor)
+        fora = QVBoxLayout(self)
+        fora.setContentsMargins(4, 4, 4, 3)
+        fora.setSpacing(1)
+        self.cores = QWidget()
+        cores = QHBoxLayout(self.cores)
+        cores.setContentsMargins(6, 0, 6, 0)
+        self.paleta = Paleta(self.colorir.emit, True)
+        cores.addLayout(self.paleta)
+        cores.addStretch(1)
+        fora.addWidget(self.cores)
+        lay = QHBoxLayout()
+        lay.setSpacing(1)
+        fora.addLayout(lay)
+        self.botoes = {}
+        for chave, texto, dica in (('curta', tr('Copy quotation'), tr('Text in quotation marks with its citation')), ('nota', tr('Note'), tr('Write a note about this highlight')),
+                                   ('cesta', tr('+ Basket'), tr('Keeps the highlight in the basket')), ('remover', tr('Remove'), tr('Remove the highlight (you can undo)'))):
+            b = QToolButton()
+            b.setText(texto)
+            b.setToolTip(dica)
+            b.setFocusPolicy(Qt.NoFocus)
+            b.clicked.connect(lambda _=False, k=chave: self.pedido.emit(k))
+            lay.addWidget(b)
+            self.botoes[chave] = b
+        leitor.verticalScrollBar().valueChanged.connect(self._acompanhar)
+        leitor.horizontalScrollBar().valueChanged.connect(self._acompanhar)
+        leitor.zoom_mudou.connect(self._acompanhar)
+        leitor.selecao_mudou.connect(self.hide)
+        self.hide()
+
+    def aparecer(self, p):
+        self.ident = p['grifo']
+        self.paleta.usar(p['cor'])
+        self.cores.setVisible(not p['zotero'])
+        self.botoes['remover'].setVisible(not p['zotero'])
+        self.botoes['nota'].setText(tr('See note') if p['zotero'] else tr('Note'))
+        self.botoes['nota'].setVisible(bool(p['anotacao']) or not p['zotero'])
+        self.adjustSize()
+        self.show()
+        self._acompanhar()
+
+    def _acompanhar(self, *_):
+        if not self.isVisible():
+            return
+        r = self.leitor.retangulo_grifo(self.ident)
+        if r is None:
+            self.hide()
+            return
+        vista = self.leitor.viewport().rect()
+        y = r.bottom()+8 if r.bottom()+self.height()+12 < vista.bottom() else r.top()-self.height()-8
+        self.move(int(max(4, min(r.center().x()-self.width()/2, vista.right()-self.width()-4))), int(max(4, min(y, vista.bottom()-self.height()-4))))
         self.raise_()

@@ -32,9 +32,14 @@ A página é a **impressa** na publicação, que raramente é a mesma do arquivo
 
 ![Uma frase selecionada no PDF, com as opções para copiar a citação](docs/images/pt-BR/selection.png)
 
+**Guarda o que você grifa.** Pinte um trecho com uma das oito cores, escreva uma anotação e ache depois por palavra, cor ou obra, junto dos grifos
+que você já fez no Zotero. O arquivo PDF não é alterado.
+
+![Grifos em três cores, com uma anotação, e o trecho pintado na página](docs/images/pt-BR/highlights.png)
+
 **Confere as citações do seu manuscrito.** Lê os seus arquivos `.tex`, procura cada citação direta no PDF citado e
 mostra quais conferem, quais indicam a página errada e quais diferem do original, palavra por palavra. Confira o texto todo,
-um capítulo ou uma obra citada, e alterne entre os seus artigos e a sua tese quando precisar.
+um capítulo ou uma obra citada, e alterne entre os seus artigos e a sua tese quando precisar. As paráfrases aparecem ao lado da página citada, para você julgar.
 
 ![O manuscrito em uso, os filtros por seção e por obra, a situação de cada citação e as diferenças para o PDF](docs/images/pt-BR/check.png)
 

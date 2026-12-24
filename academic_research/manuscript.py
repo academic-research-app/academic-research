@@ -98,12 +98,40 @@ def _pagina(nota):
     return (m[1], m[2] or m[1]) if m else None
 
 
-def citacoes_do_tex(tex):
-    """[{texto, original, chave, paginas, local, pagina, pos, linha}] of the direct quotations, in the order of the file."""
+# Where the sentence of a paraphrase cannot come from: another paragraph, item, heading, block or note.
+CORTE_PARAFRASE = re.compile(r'\n\s*\n|\\(?:item|par)\b|\\(?:chapter|(?:sub)*section|paragraph)\*?(?:\[[^\]]*\])?\{(?:[^{}]|\{[^{}]*\})*\}|\\(?:begin|end)\{[^{}]*\}')
+FRASE = re.compile(r'(?<=[.!?…])["”’)\]]*\s+(?=["“‘(]?[^\W\d_a-zß-öø-ÿ])')
+
+
+def _trecho_parafraseado(antes):
+    """The last sentences before the citation, in the same paragraph and after the previous citation: what it supports."""
+    antes = CORTE_PARAFRASE.split(antes)[-1]
+    # The page of the previous citation supports what came before it.
+    partes = [limpar_tex(p) for p in CITA.split(antes)[::3]]
+    texto = partes[-1].lstrip(' .,;:')
+    if len(texto.split()) < 6:                             # the note comes right after another one: both support the same sentence
+        texto = ' '.join(partes).strip()
+    frases = [f for f in FRASE.split(texto) if f.strip()]
+    return ' '.join(frases[-2:]).strip()
+
+
+def citacoes_do_tex(tex, parafrases=False):
+    """[{texto, original, chave, paginas, local, pagina, pos, linha}] of the direct quotations, in the order of the file.
+    With parafrases, of the citations that go with the author's own words."""
     tex = apagar_comentarios(tex)
     saida = []
     for m in CITA.finditer(tex):
         citado = _trecho_citado(tex[max(0, m.start()-6000):m.start()])
+        if parafrases:
+            texto = '' if citado else _trecho_parafraseado(tex[max(0, m.start()-4000):m.start()])
+            nota = (re.findall(r'\[((?:[^\[\]{}]|\{[^{}]*\}|\[[^\]]*\])*)\]', m[1]) or [''])[-1]
+            chaves = [k.strip() for k in m[2].split(',') if k.strip()]
+            for chave in chaves if len(texto.split()) >= 4 else ():
+                local, original = (ORIGINAL.split(nota, maxsplit=1)+[''])[:2]
+                paginas, local = _pagina(local) if chave == chaves[-1] else None, limpar_tex(local).strip(' .')
+                saida.append({'texto': texto, 'original': limpar_tex(original), 'chave': chave, 'paginas': paginas, 'local': local, 'parafrase': True,
+                              'pagina': '–'.join(dict.fromkeys(paginas)) if paginas else local, 'pos': m.start(), 'linha': tex.count('\n', 0, m.start())+1})
+            continue
         if not citado:
             continue
         opcoes = re.findall(r'\[((?:[^\[\]{}]|\{[^{}]*\}|\[[^\]]*\])*)\]', m[1])
@@ -221,15 +249,15 @@ class Manuscrito:
             return Path(os.path.relpath(arquivo, self.pasta)).as_posix()
         return arquivo.name
 
-    def citacoes(self):
-        """The direct quotations in reading order, with file, line and title of the chapter."""
+    def citacoes(self, parafrases=False):
+        """The direct quotations (or the paraphrases) in reading order, with file, line and title of the chapter."""
         saida = []
         for arquivo in self.arquivos:
             tex = self.textos[arquivo]
             linhas = tex.split('\n')
-            for c in citacoes_do_tex(tex):
+            for c in citacoes_do_tex(tex, parafrases):
                 c['arquivo'], c['capitulo'] = self.rotulo(arquivo), self.capitulo_em(arquivo, c['pos'])
-                c['traduzida'] = bool(TRADUZIDA.search(linhas[c['linha']-1])) and not c['original']
+                c['traduzida'] = not parafrases and bool(TRADUZIDA.search(linhas[c['linha']-1])) and not c['original']
                 saida.append(c)
         return saida
 
@@ -276,7 +304,7 @@ class Manuscrito:
 def ler(pasta):
     """What the window needs to know about the manuscript, read at once."""
     m = Manuscrito(pasta)
-    return {'nome': m.nome(), 'nivel': m.nivel, 'capitulos': m.capitulos, 'citacoes': m.citacoes(), 'notas': m.notas(),
+    return {'nome': m.nome(), 'nivel': m.nivel, 'capitulos': m.capitulos, 'citacoes': m.citacoes(), 'parafrases': m.citacoes(True), 'notas': m.notas(),
             'arquivos': len(m.arquivos), 'bibs': m.bibs()}
 
 

@@ -11,9 +11,11 @@ from pathlib import Path
 
 from . import folders as G
 from . import front_matter as F
+from . import highlights as H
 from . import zotero as O
 from . import words as P
 from . import pdf_text as PDF
+from . import page_numbers as Q
 from . import tex as T
 from . import core as N
 from . import export as E
@@ -82,6 +84,8 @@ def zotero_mudou(gravada, banco=N.BANCO, fonte=None):
                 raise ValueError(tr('The copy of the Zotero database is inconsistent.'))
             chaves = set(O.todos_com_pdf(z))
             obras = {r['chave']: dict(r) for r in c.execute('SELECT * FROM obras') if not N.de_pasta(dict(r))}
+            # New highlights come in by themselves: they do not depend on reading the PDFs again.
+            H.trazer_do_zotero(z, c, {k: (O.metadados(z, k) or {}).get('anexo') for k in obras})
             if chaves != obras.keys():
                 return True
             for chave, obra in obras.items():
@@ -296,6 +300,23 @@ def atualizar(progresso=lambda n,t: None, banco=N.BANCO, zotero=None, cancelado=
     return r
 
 
+def _completar_numeros(c, progresso):
+    """Looks for the numbering of the works that do not show it on the pages. Each work is examined only once after being read."""
+    vistas = c.execute("SELECT valor FROM estado WHERE chave='sem_numero'").fetchone()
+    leitura, vistas = json.loads(vistas[0]) if vistas else (LEITURA, [])
+    vistas = {tuple(v) for v in vistas} if leitura == LEITURA else set()
+    faltam, restam = [tuple(r) for r in c.execute('SELECT o.id,a.mtime FROM obras o JOIN arquivos a ON a.obra_id=o.id WHERE COALESCE(o.confianca_pag,0)<.4')], []
+    for n, (oid, mtime) in enumerate(faltam):
+        if (oid, mtime) not in vistas:
+            progresso(99, tr('Looking for page numbers: {n} of {total}').format(n=n+1, total=len(faltam)))
+            with c:
+                if Q.completar(c, oid):
+                    continue
+        restam.append((oid, mtime))
+    with c:
+        c.execute("INSERT OR REPLACE INTO estado VALUES('sem_numero',?)", (json.dumps((LEITURA, restam)),))
+
+
 def _colecoes_do_zotero(z, chave):
     return [r[0] for r in z.execute('SELECT c.collectionName FROM collectionItems ci JOIN collections c USING(collectionID) '
                                     'JOIN items i USING(itemID) WHERE i.key=?', (chave,))]
@@ -370,7 +391,8 @@ def _atualizar(progresso, banco, z, com_zotero, cancelado):
                     else:
                         # Identifiers present in old baskets or corrections must not be reused.
                         proximo = c.execute('SELECT COALESCE(MAX(id),0)+1 FROM (SELECT id FROM obras UNION ALL SELECT id FROM retiradas '
-                                            'UNION ALL SELECT obra_id AS id FROM cesta UNION ALL SELECT obra_id AS id FROM faixas)').fetchone()[0]
+                                            'UNION ALL SELECT obra_id AS id FROM cesta UNION ALL SELECT obra_id AS id FROM faixas '
+                                            'UNION ALL SELECT obra_id AS id FROM grifos)').fetchone()[0]
                         dados['id'] = antiga['id'] if antiga else proximo       # a work that comes back finds its basket and page numbers
                         c.execute('DELETE FROM retiradas WHERE chave=?', (chave,))
                         cur = c.execute('INSERT INTO obras('+','.join(dados)+') VALUES('+','.join('?' for _ in dados)+')', list(dados.values()))
@@ -405,7 +427,12 @@ def _atualizar(progresso, banco, z, com_zotero, cancelado):
             if not sem_acesso:
                 with c:
                     apagar_obra(c, r['id'])
+        _completar_numeros(c, progresso)
         with c:
+            if z:
+                H.trazer_do_zotero(z, c, {chave: m.get('anexo') for chave, m in do_zotero.items()})
+            elif not com_zotero:
+                c.execute('DELETE FROM grifos WHERE zotero IS NOT NULL')
             c.execute('INSERT OR REPLACE INTO estado VALUES(?,?)', ('pastas', assinatura_pastas))
     progresso(100, tr('Update finished'))
     return {'novas': novas, 'mantidas': mantidas, 'erros': erros, 'ausentes': [S.short(a) for a in ausentes]}

@@ -11,6 +11,7 @@ from academic_research import core as N
 from academic_research import export as E
 from academic_research import front_matter as F
 from academic_research import reference as K
+from academic_research import settings as S
 from tests.support import BIB_TESTE, banco_teste, criar_pdf
 from tests.test_interface import ComDialogo
 
@@ -270,6 +271,38 @@ class JanelaDaFicha(ComDialogo):
             d.bt_principal.click()
         self.assertTrue(self.dialogo(lambda: self.w.adicionar_obras_ao_bib(self.w.obras), agir))
         self.assertEqual(len(E.entradas(self.bib.read_text())), 2)
+
+
+
+class PapelAdicional(unittest.TestCase):
+    """One more role, named in Preferences: here, an illustrator."""
+    def setUp(self):
+        troca = patch.dict(S.values, contributor='Ilustrador', contributor_as='Ilustrado por; ilustrações de')
+        troca.start()
+        self.addCleanup(troca.stop)
+
+    def test_so_aparece_se_configurado(self):
+        self.assertIn('contribuidor', K.campos_do_tipo('book')[0])
+        self.assertEqual(K.rotulo('contribuidor'), 'Ilustrador')
+        self.assertEqual(valores({2: 'DEPOIS DO RIO\nIlustrado por\nJoão Carlos Prado\nEDITORA DAS ÁGUAS'})['contribuidor'], 'Prado, João Carlos')
+        with patch.dict(S.values, contributor='', contributor_as=''):
+            self.assertNotIn('contribuidor', K.campos_do_tipo('book')[0])
+            self.assertNotIn('contribuidor', valores({2: 'DEPOIS DO RIO\nIlustrado por\nJoão Carlos Prado\nEDITORA DAS ÁGUAS'}))
+
+    def test_vai_para_o_bib_e_volta(self):
+        dados = {'autor': 'Lopes, Marina', 'titulo': 'Depois do rio', 'ano': '2011', 'contribuidor': 'Prado, João Carlos'}
+        texto = K.montar(dados, 'book', 'lopes2011')
+        self.assertRegex(texto, r'editor\s*= \{Prado, João Carlos\}')
+        self.assertRegex(texto, r'editortype\s*= \{Ilustrado por\}')
+        (_, campos), = E.entradas(texto)
+        volta = K.do_bib(campos)
+        self.assertEqual((volta['contribuidor'], volta.get('organizador', '')), ('Prado, João Carlos', ''))
+
+    def test_com_organizador_vai_para_a_nota(self):
+        texto = K.montar({'autor': 'Lopes, Marina', 'titulo': 'Depois do rio', 'ano': '2011', 'organizador': 'Melo, Bia', 'contribuidor': 'Prado, João Carlos'}, 'book', 'x')
+        self.assertRegex(texto, r'editor\s*= \{Melo, Bia\}')
+        self.assertIn('Ilustrado por Prado, João Carlos', texto)
+        self.assertNotIn('editortype', texto)
 
 
 if __name__ == '__main__':

@@ -48,9 +48,9 @@ class DialogoExportar(Dialogo):
     ABAS = (('trechos_tex', tr('Quotations (.tex)'), 'tex', tr('quotations')), ('tex', tr('Citations only (.tex)'), 'tex', tr('citations')),
             ('bib', tr('New works (.bib)'), 'bib', tr('new-works')), ('md', tr('Reading (.md)'), 'md', tr('passages')))
 
-    def __init__(self, janela, itens):
-        super().__init__(janela, tr('Export the basket'), 780, 600)
-        self.itens = itens
+    def __init__(self, janela, itens, titulo=tr('Export the basket'), cabecalho=tr('Basket')):
+        super().__init__(janela, titulo, 780, 600)
+        self.itens, self.cabecalho = itens, cabecalho
         self.abas = QTabWidget()
         self.editores = {}
         for chave, nome, _, _ in self.ABAS:
@@ -67,7 +67,7 @@ class DialogoExportar(Dialogo):
         self.preparar()
 
     def preparar(self):
-        r = E.gerar(self.itens, banco=self.janela.banco, **self.janela.opcoes_copia())
+        r = E.gerar(self.itens, banco=self.janela.banco, cabecalho=self.cabecalho, **self.janela.opcoes_copia())
         for chave, texto in r.items():
             self.editores[chave].setPlainText(texto)
         self.bt_bib.setVisible(bool(r['bib']))
@@ -257,9 +257,9 @@ ATALHOS = (
     ('Ctrl+F', tr('Go to the search box')), ('F3  /  Shift+F3', tr('Next / previous passage or quotation')),
     ('Ctrl+C', tr('Copy the selection for LaTeX (in the reader)')), ('Ctrl+Shift+C', tr('Copy quotation: text + citation')),
     ('Ctrl+Alt+C', tr('Copy block quotation (in the reader)')), ('Ctrl+Alt+Shift+C', tr('Copy plain text (in the reader)')),
-    ('Ctrl+D', tr('Add to basket')), (tr('Ctrl+wheel, Ctrl++, Ctrl+−'), tr('Zoom')), ('Ctrl+0', tr('Fit width')),
+    ('Ctrl+D', tr('Add to basket')), ('Ctrl+H', tr('Highlight the selection with the last colour')), (tr('Ctrl+wheel, Ctrl++, Ctrl+−'), tr('Zoom')), ('Ctrl+0', tr('Fit width')),
     (tr('← →,  PageUp/PageDown, Space'), tr('Move through the document')), ('F9', tr('Show or hide the left column')),
-    ('F11', tr('Full screen')), ('Ctrl+1 … Ctrl+4', tr('Search, Basket, Check, Library')))
+    ('F11', tr('Full screen')), ('Ctrl+1 … Ctrl+5', tr('Search, Highlights, Basket, Check, Library')))
 
 
 def mostrar_ajuda(janela):
@@ -381,6 +381,15 @@ class DialogoPreferencias(Dialogo):
         self.exemplo = C.rotulo('', 'suave', True)
         self.exemplo.setFont(fixa())
         grade.addRow(tr('Example'), self.exemplo)
+        self.papel, self.papel_escrito = QLineEdit(S.values['contributor']), QLineEdit(S.values['contributor_as'])
+        self.papel.setPlaceholderText(tr('Name of the field, e.g. Illustrator'))
+        self.papel_escrito.setPlaceholderText(tr('In the .bib file, e.g. Illustrated by'))
+        linha = QHBoxLayout()
+        for campo in (self.papel, self.papel_escrito):
+            campo.setToolTip(tr('Adds one more person to the reference data of books, besides author, editor and translator. In the .bib file it goes '
+                                'to editor and editortype. After a semicolon you can write other forms used on title pages.'))
+            linha.addWidget(campo, 1)
+        grade.addRow(tr('Additional role'), linha)
         self.idioma = QComboBox()
         self.idioma.addItem(tr('Same as the system'), '')
         for codigo, nome in LANGUAGES.items():
@@ -436,7 +445,8 @@ class DialogoPreferencias(Dialogo):
             raise ValueError(tr('There is no zotero.sqlite in this folder: {path}').format(path=zotero))
         idioma = self.idioma.currentData()
         mudou = idioma != S.values['language']
-        S.save(language=idioma, bib=bib, manuscript=manuscrito, zotero=zotero, citation=modelo, quotes=self.aspas.currentData())
+        S.save(language=idioma, bib=bib, manuscript=manuscrito, zotero=zotero, citation=modelo, quotes=self.aspas.currentData(),
+               contributor=self.papel.text().strip(), contributor_as=self.papel_escrito.text().strip())
         if E.das_preferencias() != (E.PASTA, E.BIB):
             E.usar(*E.das_preferencias())
         A.ZOTERO, P.ZOTERO_STORAGE = S.zotero_folder()/'zotero.sqlite', S.zotero_folder()/'storage'

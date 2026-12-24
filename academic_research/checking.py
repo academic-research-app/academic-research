@@ -1,6 +1,8 @@
 """Compares the quotations of the manuscript (.tex) with the text of the PDFs. Read only: nothing is changed."""
 import difflib
 import html
+import json
+import math
 import re
 from bisect import bisect_right
 from collections import Counter
@@ -8,6 +10,7 @@ from collections import Counter
 from . import colors as K
 from . import export as E
 from . import core as N
+from . import words as P
 from .i18n import tr
 from .manuscript import Manuscrito, identidade
 
@@ -130,6 +133,88 @@ def _julgar(cit, obras, textos, banco, registros):
     return dict(item, nivel='certo', rotulo=tr('Matches'), explica=(tr('Text and page match: {where}.') if certa else tr('The text matches. It is on {where}.')).format(where=onde))
 
 
+# ---------- paraphrases ----------
+class PalavrasObra:
+    """The stems of each page of a work, and how rare each one is in it."""
+    def __init__(self, obra, c):
+        self.obra, self.c = obra, c
+        self.paginas = {r[0]: set(r[1].split()) for r in c.execute(
+            'SELECT p.pdf_pag,f.stems FROM paginas p JOIN paginas_fts f ON f.rowid=p.id WHERE p.obra_id=?', (obra['id'],))}
+        self.em_quantas = Counter(r for radicais in self.paginas.values() for r in radicais)
+
+    def peso(self, radical):
+        return math.log(1+len(self.paginas)/self.em_quantas[radical]) if self.em_quantas[radical] else 0
+
+    def notas(self, alvo):
+        """{page: score}: rare words in common are worth more; a long page does not win only for being long."""
+        pesos = {r: self.peso(r) for r in alvo}
+        return {p: sum(pesos[r] for r in alvo & radicais)/(1+.15*math.log(1+len(radicais))) for p, radicais in self.paginas.items()}
+
+    def recorte(self, pagina, alvo, tamanho=75):
+        """The piece of the page with most of the words in common."""
+        texto = (self.c.execute('SELECT texto FROM paginas WHERE obra_id=? AND pdf_pag=?', (self.obra['id'], pagina)).fetchone() or [''])[0]
+        palavras = [(m.start(), m.end(), P.radical(m[0], self.obra.get('idioma'))) for m in P.RE_PALAVRA.finditer(texto)]
+        if not palavras:
+            return ''
+        notas = [sum(self.peso(r) for r in {r for _, _, r in palavras[i:i+tamanho]} & alvo) for i in range(0, max(1, len(palavras)-tamanho+1), 4)]
+        i = 4*max(range(len(notas)), key=notas.__getitem__)
+        trecho = texto[palavras[i][0]:palavras[min(i+tamanho, len(palavras))-1][1]]
+        return re.sub(r'\s+', ' ', re.sub(r'(\w)-\s*\n\s*(\w)', r'\1\2', trecho))
+
+
+def radicais_da_frase(texto, idioma=None):
+    paradas = P.paradas({idioma, P.detectar_idioma([texto])})
+    return {P.radical(w, idioma) for w in P.RE_PALAVRA.findall(texto) if len(w) > 2 and w.lower() not in paradas}
+
+
+def _avaliar(cit, obras, contagem, banco):
+    """Shows the cited page beside the sentence, and where else the work uses the same words. It never says that a paraphrase is wrong."""
+    item = {'comparado': cit['texto']}
+    obras = [contagem(o) for o in obras]
+    obras = [o for o in obras if o.paginas]
+    if not obras:
+        return dict(item, nivel='sem', rotulo=tr('No PDF'), explica=tr('This work is not in your library with a PDF, or it was not recognized.'))
+    # With more than one copy, the one where the cited page exists and has more words in common.
+    opcoes = []
+    for o in obras:
+        alvo, impressa = radicais_da_frase(cit['texto'], o.obra.get('idioma')), N.numeracao(o.obra, banco)
+        numeros = {p: impressa(p) for p in o.paginas}
+        citadas = [p for p, n in numeros.items() if n.isdigit() and cit['paginas'] and int(cit['paginas'][0]) <= int(n) <= int(cit['paginas'][1])]
+        notas = o.notas(alvo)
+        opcoes.append((bool(citadas), max((notas[p] for p in citadas), default=0), max(notas.values()), len(opcoes), o, alvo, numeros, citadas, notas))
+    *_, o, alvo, numeros, citadas, notas = max(opcoes, key=lambda x: x[:4])
+    passagem = lambda p: {'obra': o.obra, 'pdf_pag': p, 'impressa': numeros[p], 'trecho': o.recorte(p, alvo)}
+    ordem = sorted((p for p in notas if notas[p] > 0), key=lambda p: (-notas[p], p))
+    melhor = max(citadas, key=lambda p: notas[p]) if citadas else None
+    item['radicais'], item['idioma'] = sorted(alvo), o.obra.get('idioma')
+    item['outras'] = [passagem(p) for p in [p for p in ordem if p not in citadas][:4]]
+    if melhor:
+        item['passagem'] = passagem(melhor)
+    if melhor and o.obra.get('idioma') and P.detectar_idioma([cit['texto']]) != o.obra['idioma']:
+        item['outras'] = []                        # names and numbers in common do not tell which page it is
+        return dict(item, nivel='sem', rotulo=tr('Other language'), explica=tr('The document is in another language, so few words can be compared. Read the cited page.'))
+    if melhor and not ordem:
+        return dict(item, nivel='sem', rotulo=tr('No words in common'), explica=tr('Nothing to compare: the work does not use the words of your sentence. Read the cited page.'))
+    if not melhor:
+        return dict(item, nivel='atencao', rotulo=tr('Page not located') if cit['paginas'] else tr('No page'), explica=_sem_pagina(cit))
+    if ordem and (melhor in ordem[:3] or notas[melhor] >= .7*notas[ordem[0]]):
+        return dict(item, nivel='perto', rotulo=tr('Page fits'), explica=tr('The cited page is one of those with most words in common with your sentence. Read it and decide.'))
+    return dict(item, nivel='atencao', rotulo=tr('Look again'), explica=tr('Other pages have more words in common with your sentence than the cited one. This is only a clue: '
+                                                                         'a good paraphrase changes the words.'))
+
+
+def _sem_pagina(cit):
+    if not cit['paginas']:
+        return tr('The citation does not have a page number. These are the pages with most words in common with your sentence.')
+    return tr('Page {n} was not located in this PDF: its numbering may be unknown, or it may be another edition. These are the pages with most words in '
+              'common with your sentence.').format(n=cit['pagina'])
+
+
+def marca_parafrase(cit):
+    """What was approved: if the sentence or the page changes, it must be read again."""
+    return json.dumps([cit['chave'], cit['pagina'], N.normalizar(cit['texto'])], ensure_ascii=False)
+
+
 def conferir_citacoes(citacoes, banco=N.BANCO, registros=None, andamento=lambda feitas: None, parar=lambda: False):
     """{identity of the quotation: result}. If `parar` says yes halfway, returns what is ready."""
     N.preparar_conferencia(banco)
@@ -143,17 +228,24 @@ def conferir_citacoes(citacoes, banco=N.BANCO, registros=None, andamento=lambda 
         grupos.setdefault(cit['chave'], []).append(cit)
     with N.conectar(banco) as c:
         for chave, grupo in grupos.items():
-            lidas = {}                                  # only the works of this key are kept in memory
+            lidas, contadas = {}, {}                    # only the works of this key are kept in memory
 
             def textos(o):
                 if o['id'] not in lidas:
                     lidas[o['id']] = TextoObra(o, c)
                 return lidas[o['id']]
+
+            def contagem(o):
+                if o['id'] not in contadas:
+                    contadas[o['id']] = PalavrasObra(o, c)
+                return contadas[o['id']]
             for cit in grupo:
                 if parar():
                     return saida
                 if identidade(cit) not in saida:
-                    saida[identidade(cit)] = _julgar(cit, por_chave.get(chave, []), textos, banco, registros)
+                    # A paraphrase whose note brings the original text can be compared word by word.
+                    saida[identidade(cit)] = (_avaliar(cit, por_chave.get(chave, []), contagem, banco) if cit.get('parafrase') and not cit['original'] else
+                                              _julgar(cit, por_chave.get(chave, []), textos, banco, registros))
                 feitas += 1
                 andamento(feitas)
     return saida
@@ -197,7 +289,46 @@ def diferencas_html(colado, original):
 A_CONFERIR = {'nivel': 'novo', 'rotulo': tr('To check'), 'explica': tr('This quotation has not been compared with the PDF yet.')}
 
 
+PARAFRASE_NOVA = {'nivel': 'novo', 'rotulo': tr('To check'), 'explica': tr('This paraphrase has not been compared with the page yet.')}
+APROVADA = {'nivel': 'certo', 'rotulo': tr('Read by you')}
+
+
+def grifar_comuns(texto, radicais, idioma=None):
+    """The text in HTML with the words that also appear on the other side."""
+    saida, fim = [], 0
+    for m in P.RE_PALAVRA.finditer(texto):
+        if len(m[0]) > 2 and P.radical(m[0], idioma) in radicais:
+            saida += [html.escape(texto[fim:m.start()]), f'<span style="background-color:{K.MARCA}">{html.escape(m[0])}</span>']
+            fim = m.end()
+    return ''.join(saida)+html.escape(texto[fim:])
+
+
+def parafrase_html(item):
+    """Your sentence, the cited page and the other pages, which can be clicked."""
+    cor = {'certo': K.CERTO, 'atencao': K.AVISO, 'perto': K.DESTAQUE}.get(item['nivel'], K.SUAVE)
+    radicais, idioma, p, outras = set(item.get('radicais', ())), item.get('idioma'), item.get('passagem'), item.get('outras', ())
+    da_pagina = lambda x: tr('p. {n}').format(n=x['impressa']) if x['impressa'] else tr('page {n} of the PDF').format(n=x['pdf_pag'])
+    la = {P.radical(w, idioma) for x in ([p] if p else outras) for w in P.RE_PALAVRA.findall(x['trecho'])}
+    saida = f'<p style="color:{cor}"><b>{html.escape(item["rotulo"])}.</b> {html.escape(item.get("explica", ""))}</p>'
+    saida += f'<p><b>{tr("Your sentence")}:</b> {grifar_comuns(item["texto"], radicais & la, idioma)}</p>'
+    if p:
+        saida += f'<p><b><a href="citada" style="color:{K.DESTAQUE}">{html.escape(da_pagina(p))}</a>:</b> … {grifar_comuns(p["trecho"], radicais, idioma)} …</p>'
+    if outras:
+        saida += f'<p><b>{tr("Other pages with these words")}:</b></p>' if p else ''
+        for n, x in enumerate(outras[:4 if not p else 3]):
+            saida += (f'<p style="margin-left:12px"><a href="outra:{n}" style="color:{K.DESTAQUE}"><b>{html.escape(da_pagina(x))}</b></a> … '
+                      f'{grifar_comuns(" ".join(x["trecho"].split()[:45]), radicais, idioma)} …</p>')
+    return saida+_origem_html(item)
+
+
+def _origem_html(item):
+    onde = [item['chave'], *([item['capitulo']] if item['capitulo'] != item['arquivo'] else []), f"{item['arquivo']}, {tr('line {n}').format(n=item['linha'])}"]
+    return f'<p style="color:{K.SUAVE}">{html.escape(" · ".join(onde))}</p>'
+
+
 def detalhe_html(item):
+    if item.get('parafrase') and not item.get('achado'):
+        return parafrase_html(item)
     cor = {'certo': K.CERTO, 'atencao': K.AVISO}.get(item['nivel'], K.SUAVE)
     saida = (f'<p style="color:{cor}"><b>{html.escape(item["rotulo"])}.</b> {html.escape(item["explica"])}</p>')
     if item.get('achado') and item['rotulo'] != tr('Matches'):
@@ -205,5 +336,4 @@ def detalhe_html(item):
         saida += _par_html(CORTE.sub('[…]', item['comparado']), item['achado'], tr('Original text in your citation') if original else tr('In your text'), tr('In the PDF'))
     else:
         saida += f'<p>{html.escape(item["texto"])}</p>'
-    onde = [item['chave'], *([item['capitulo']] if item['capitulo'] != item['arquivo'] else []), f"{item['arquivo']}, {tr('line {n}').format(n=item['linha'])}"]
-    return saida+f'<p style="color:{K.SUAVE}">{html.escape(" · ".join(onde))}</p>'
+    return saida+_origem_html(item)

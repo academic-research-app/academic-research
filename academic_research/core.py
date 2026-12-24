@@ -56,8 +56,11 @@ def iniciar(banco=BANCO):
           UNIQUE(obra_id,nome));
         CREATE TABLE IF NOT EXISTS arquivos(obra_id INTEGER PRIMARY KEY, tamanho INTEGER, mtime INTEGER);
         CREATE TABLE IF NOT EXISTS estado(chave TEXT PRIMARY KEY, valor TEXT);
+        CREATE TABLE IF NOT EXISTS lidas(marca TEXT PRIMARY KEY, quando TEXT);
         CREATE TABLE IF NOT EXISTS retiradas(chave TEXT PRIMARY KEY, id INTEGER, ficha TEXT);
         ''')
+        from .highlights import TABELA                         # it uses this module
+        c.executescript(TABELA)
         if 'ordem' not in {r[1] for r in c.execute('PRAGMA table_info(cesta)')}:
             # The old version accepted only one passage per page; rebuilds the table without losing anything.
             c.executescript('''
@@ -267,6 +270,31 @@ def corrigir_daqui(obra_id, pdf, impressa, banco=BANCO):
                       [(obra_id, *f) for f in anteriores] + [(obra_id, pdf, obra[0], impressa-pdf)])
 
 
+def numerar_tudo(obra_id, pdf, impressa, banco=BANCO):
+    """The whole document follows the number of one page. The pages before number 1 (cover, credits) are left without a number."""
+    with conectar(banco) as c:
+        obra = c.execute('SELECT n_paginas FROM obras WHERE id=?', (obra_id,)).fetchone()
+    if not obra or not 1 <= pdf <= (obra[0] or 0) or impressa < 1:
+        raise ValueError(tr('Check the PDF page and use a positive printed number.'))
+    salvar_faixas(obra_id, [(max(1, pdf-impressa+1), obra[0], impressa-pdf)], banco)
+
+
+def obras_sem_numero(banco=BANCO):
+    """Works with text whose printed page numbers are unknown: their citations would come out as “p. ?”."""
+    with conectar(banco) as c:
+        return {r[0] for r in c.execute('SELECT id FROM obras WHERE COALESCE(confianca_pag,0)<.4 AND id NOT IN (SELECT obra_id FROM faixas) '
+                                        'AND id IN (SELECT DISTINCT obra_id FROM paginas)')}
+
+
+def completar_cesta(obra, banco=BANCO):
+    """Gives a page number to the passages of the work that went into the basket without one."""
+    impressa = numeracao(obra, banco)
+    with conectar(banco) as c:
+        novas = [(impressa(r['pdf_pag']), r['id']) for r in c.execute("SELECT id,pdf_pag FROM cesta WHERE obra_id=? AND COALESCE(impressa,'')=''", (obra['id'],))]
+        c.executemany('UPDATE cesta SET impressa=? WHERE id=?', [n for n in novas if n[0]])
+    return sum(bool(n) for n, _ in novas)
+
+
 def _consulta(cs, filtros, campos):
     """Builds the SQL for the candidates: stems in the stem index; exact phrases in the literal index."""
     sql = f'''SELECT {campos} FROM paginas_fts f
@@ -417,9 +445,9 @@ def adicionar(passagem, banco=BANCO):
         for r in c.execute('SELECT trecho FROM cesta WHERE obra_id=? AND pdf_pag=?', (o['id'], passagem['pdf_pag'])):
             if normalizar(r['trecho']) == normalizar(trecho):
                 return False
-        c.execute('INSERT INTO cesta(obra_id,pdf_pag,impressa,trecho,obra,ordem) VALUES(?,?,?,?,?,'
+        c.execute('INSERT INTO cesta(obra_id,pdf_pag,impressa,trecho,anotacao,obra,ordem) VALUES(?,?,?,?,?,?,'
                   '(SELECT COALESCE(MAX(ordem),0)+1 FROM cesta))',
-                  (o['id'], passagem['pdf_pag'], str(passagem.get('impressa') or ''), trecho,
+                  (o['id'], passagem['pdf_pag'], str(passagem.get('impressa') or ''), trecho, passagem.get('anotacao') or '',
                    json.dumps(o, ensure_ascii=False)))
     return True
 
@@ -460,6 +488,20 @@ def devolver_cesta(linhas, banco=BANCO):
 def ordenar_cesta(idents, banco=BANCO):
     with conectar(banco) as c:
         c.executemany('UPDATE cesta SET ordem=? WHERE id=?', [(i, ident) for i, ident in enumerate(idents, 1)])
+
+
+def parafrases_lidas(banco=BANCO):
+    """The paraphrases that the author compared with the page and approved."""
+    with conectar(banco) as c:
+        return {r[0] for r in c.execute('SELECT marca FROM lidas')}
+
+
+def aprovar_parafrase(marca, sim=True, banco=BANCO):
+    with conectar(banco) as c:
+        if sim:
+            c.execute("INSERT OR IGNORE INTO lidas VALUES(?,datetime('now','localtime'))", (marca,))
+        else:
+            c.execute('DELETE FROM lidas WHERE marca=?', (marca,))
 
 
 def preparar_conferencia(banco=BANCO):

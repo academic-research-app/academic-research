@@ -3,6 +3,25 @@
 What changed for whoever uses Academic Research, newest first. Version numbers follow [Semantic Versioning](https://semver.org).
 Packages are on the [releases page](https://github.com/academic-research-app/academic-research/releases).
 
+## 1.3.0 – 2026-12-24
+
+### Added
+
+- **Highlights:** select a passage, choose a color, and it stays painted on the page and listed in a tab of its own, with search, colors and notes. The PDF is not changed.
+- Highlights and underlines made in Zotero appear in the same tab and can be searched, cited and sent to the basket.
+- **Paraphrases** in the Check tab: your sentence beside the cited page, with the words in common marked and other pages suggested. You decide, and the application remembers.
+- Printed page numbers are also worked out from the table of contents, when the pages do not show them.
+- **Without page numbers** in the Library tab: numbers the remaining works one by one, by asking for the number of a single page. A citation copied as `p. ?` offers the same.
+- An additional role in the reference data, such as an illustrator, set in Preferences.
+
+### Changed
+
+- The pencil beside the printed page can number the whole document, not only from that page on. Passages in the basket without a page are filled in.
+
+### Fixed
+
+- Search marks over notes embedded in a PDF made the text hard to read.
+
 ## 1.2.1 – 2026-12-23
 
 ### Changed

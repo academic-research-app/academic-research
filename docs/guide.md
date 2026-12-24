@@ -2,7 +2,7 @@
 
 **English** · [Português](guide.pt-BR.md) · [Back to the README](../README.md)
 
-On the left there are four tabs: **Search**, **Basket**, **Check** and **Library**. On the right, always the open document.
+On the left there are five tabs: **Search**, **Highlights**, **Basket**, **Check** and **Library**. On the right, always the open document.
 Drag the divider to change the widths; <kbd>F9</kbd> hides the left column.
 
 ## Preferences
@@ -17,6 +17,8 @@ The button with the sliders, or <kbd>Ctrl</kbd>+<kbd>,</kbd>.
 - **Zotero data folder:** found automatically. Change it only if you use another one.
 - **Citation command:** choose one or write your own, with `PAGE` and `KEY` in the right places.
 - **Quotation marks:** <code>``…''</code> works in any document; the other two need the `csquotes` package.
+- **Additional role:** for bibliographies that name someone besides author, editor and translator, such as an illustrator. Say the name of the role and how it is written
+  (`Illustrated by`; other forms after semicolons). It becomes a field of the [reference data](#reference-data), is looked up in the PDF and goes to the `editor` field.
 - **Interface language:** English or Portuguese.
 
 | Command | Result |
@@ -68,6 +70,24 @@ The document scrolls from one page to the next. Strong yellow marks the words of
 
 Some PDFs are only images: you can read them, but not search or select. In the **Library** tab, type `image only` in the filter to see which.
 
+## Highlights
+
+Select a passage and click a color in the small bar, or press <kbd>Ctrl</kbd>+<kbd>H</kbd> to repeat the last color. The passage is painted on the page and kept in the
+**Highlights** tab. The PDF file is not changed.
+
+![Highlights in three colors, with a note, and the passage painted on the page](images/en/highlights.png)
+
+- **Find:** type any words of the passage, of your note, of the title or of the author. The colored circles filter by color; use them as you like, for example one color
+  per subject or per chapter. **This work** shows only those of the open document.
+- **Go to the page:** click a highlight in the list. The other way round, click a highlight on the page to choose it in the list, change its color or remove it.
+- **Note:** write below the list. It is saved automatically, and a small balloon marks the page.
+- **Use:** **Copy citation** and **+ Basket** work as in the search. **Export** gives all the highlights in view, with the citations and your notes.
+
+The basket is for the passages that go into the text; the highlights are your reading. A highlight remains until you remove it.
+
+Highlights and underlines made in Zotero appear in the same list, marked **Zotero**, and follow what you do there. They can be searched, copied and sent to the basket;
+to change them, use Zotero.
+
 ## Copy
 
 When you release the mouse, a small bar shows the options. With the keyboard:
@@ -82,15 +102,24 @@ When you release the mouse, a small bar shows the options. With the keyboard:
 A selection across two pages is cited as `80--81`. No ellipses are added at the ends; to mark a cut, use the option for `[\ldots]`
 in the menu of the right button.
 
-If the page comes out as `?`, the printed number was not detected: fix it before using the quotation.
+If the page comes out as `?`, the printed number was not detected. **Say the number…**, in the message, opens the page and asks for it; then you can copy the citation again.
 
 ## Printed page
 
 At the top of the reader there are two numbers: the **page of the file** and the **printed page**. The citation uses the printed one.
 You can type in both fields to go straight to a page.
 
-If the printed number is wrong or missing, click the **pencil**, type the number you see on the page and confirm. The correction applies from there on,
-in that document, and is remembered.
+The number is read on the pages. When they do not show it, it is worked out from the table of contents, if several chapters agree.
+
+If the printed number is wrong or missing, click the **pencil** and type the number you see on the page:
+
+- **Apply to the whole document** counts all the other pages from this one. This is usually what you want.
+- **Apply from here on** is for documents whose numbering changes midway.
+- **It has no printed numbers** uses the page count of the file.
+
+The correction is remembered, and also fills in the passages that were in the basket without a page.
+
+To solve several at once, click **Without page numbers** in the [Library](#library) tab and then **Number them one by one**: each work opens on a page and asks for its number.
 
 ## Works in the `.bib` file
 
@@ -131,7 +160,7 @@ You can copy the result or save it. The application refuses to write over the fi
 
 ## Check
 
-**My manuscript** compares the direct quotations of your text with the PDFs. **One quotation** finds out where a passage comes from.
+**My manuscript** compares the quotations and the paraphrases of your text with the PDFs. **One quotation** finds out where a passage comes from.
 Nothing is changed in your text.
 
 ![Check tab with a manuscript, and the differences found in one quotation](images/en/check.png)
@@ -159,12 +188,30 @@ Those that need attention come first. Click one to see the comparison and open t
 editor, come back to the application: the list is already up to date, and the quotations you changed go back to **To check**.
 
 It understands text in quotation marks, `\enquote` and the environments `quote`, `quotation` and `displayquote`, followed by the usual citation commands of
-biblatex and natbib. Paraphrases are not checked. Translated quotations are skipped when the citation says `our translation`, unless the note
+biblatex and natbib. Translated quotations are skipped when the citation says `our translation`, unless the note
 includes `Original text: …`; then the original is compared.
 
 Files are read in the order of the main document, through `\input`, `\include`, `\subfile` and `\import`. Folders called `build`, `out`, `tmp`, `temp`, `old`,
 `backup`, `backups` or `archive`, and those that start with a dot or an underscore, are ignored. If the manuscript has several `.bib` files, all of them are read, and new
 entries go to the first.
+
+### Paraphrases
+
+A citation that goes with your own words cannot be compared word by word. **Paraphrases** shows your sentence beside the cited page, with the words in common marked, and
+lists other pages of the same work that use the same words. Click any of them to open it.
+
+![A sentence of the manuscript beside the cited page, with the words in common marked](images/en/paraphrases.png)
+
+| Status | What it means |
+|---|---|
+| **Page fits** | The cited page is among those with most words in common with your sentence |
+| **Look again** | Other pages have more words in common |
+| **Page not located**, **No page** | The page could not be opened; see the suggested ones |
+| **Other language**, **No words in common** | The words cannot be compared: read the cited page |
+| **Read by you** | You read the page and approved it |
+
+These are only clues, because a good paraphrase changes the words. The decision is yours: read the page and click **I read it: the page supports my sentence**.
+The application remembers it until you change the sentence or the page.
 
 ### One quotation
 
@@ -175,7 +222,7 @@ Not finding a passage does not prove that it is false: it may be another edition
 
 ## Library
 
-Lists the works. **More → Leave out of the search** ignores a work without touching Zotero or the PDF; **Works left out of the search** brings it back.
+Lists the works. **Without page numbers** shows those whose citations would come out as `p. ?`. **More → Leave out of the search** ignores a work without touching Zotero or the PDF; **Works left out of the search** brings it back.
 
 When something changes in Zotero or in your folders, the tab shows a dot (**Library •**). Click **Update**. You can keep searching during the update.
 
@@ -190,7 +237,7 @@ Everything is in `~/.local/share/academic-research`:
 
 | File | Content |
 |---|---|
-| `library.sqlite3` | index of the PDFs, basket, corrected page numbers and completed reference data |
+| `library.sqlite3` | index of the PDFs, highlights, basket, approved paraphrases, corrected page numbers and completed reference data |
 | `synonyms.txt` | your dictionary |
 | `excluded.txt` | works left out of the search |
 | `settings.json` | preferences, with the list of folders and files |

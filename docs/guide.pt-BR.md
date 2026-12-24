@@ -2,7 +2,7 @@
 
 [English](guide.md) · **Português** · [Voltar ao README](../README.pt-BR.md)
 
-À esquerda ficam quatro abas: **Pesquisar**, **Cesta**, **Conferir** e **Acervo**. À direita, sempre o documento aberto.
+À esquerda ficam cinco abas: **Pesquisar**, **Grifos**, **Cesta**, **Conferir** e **Acervo**. À direita, sempre o documento aberto.
 Arraste a divisória para mudar as larguras; <kbd>F9</kbd> esconde a coluna da esquerda.
 
 ## Preferências
@@ -17,6 +17,8 @@ O botão com os controles deslizantes, ou <kbd>Ctrl</kbd>+<kbd>,</kbd>.
 - **Pasta de dados do Zotero:** descoberta sozinha. Mude só se você usa outra.
 - **Comando de citação:** escolha um ou escreva o seu, com `PAGE` e `KEY` nos lugares certos.
 - **Aspas:** <code>``…''</code> funciona em qualquer documento; as outras duas precisam do pacote `csquotes`.
+- **Papel adicional:** para bibliografias que citam alguém além de autor, organizador e tradutor, como um ilustrador. Diga o nome do papel e como ele é escrito
+  (`Ilustrado por`; outras formas depois de ponto e vírgula). Ele vira um campo dos [dados da referência](#dados-da-referência), é procurado no PDF e vai para o campo `editor`.
 - **Idioma da interface:** português ou inglês.
 
 | Comando | Resultado |
@@ -68,6 +70,24 @@ O documento rola de uma página para a outra. O amarelo forte marca as palavras 
 
 Alguns PDFs são só imagem: dá para ler, mas não para pesquisar nem selecionar. Na aba **Acervo**, digite `só imagem` no filtro para ver quais são.
 
+## Grifos
+
+Selecione um trecho e clique numa cor da barra pequena, ou use <kbd>Ctrl</kbd>+<kbd>H</kbd> para repetir a última cor. O trecho fica pintado na página e guardado na aba
+**Grifos**. O arquivo PDF não é alterado.
+
+![Grifos em três cores, com uma anotação, e o trecho pintado na página](images/pt-BR/highlights.png)
+
+- **Procurar:** digite palavras do trecho, da sua anotação, do título ou do autor. As bolinhas filtram por cor; use as cores como quiser, por exemplo uma para cada assunto
+  ou capítulo. **Nesta obra** mostra só os do documento aberto.
+- **Ir à página:** clique num grifo da lista. No caminho inverso, clique num grifo na página para escolhê-lo na lista, trocar a cor ou remover.
+- **Anotação:** escreva abaixo da lista. Ela é salva sozinha, e um balãozinho marca a página.
+- **Usar:** **Copiar citação** e **+ Cesta** funcionam como na pesquisa. **Exportar** entrega todos os grifos à vista, com as citações e as suas anotações.
+
+A cesta é para os trechos que vão entrar no texto; os grifos são a sua leitura. Um grifo fica até você remover.
+
+Os grifos e sublinhados feitos no Zotero aparecem na mesma lista, com a marca **Zotero**, e acompanham o que você faz lá. Dá para pesquisar, copiar e mandar para a cesta;
+para mudar, use o Zotero.
+
 ## Copiar
 
 Ao soltar o mouse aparece uma barrinha com as opções. Pelo teclado:
@@ -82,15 +102,24 @@ Ao soltar o mouse aparece uma barrinha com as opções. Pelo teclado:
 Uma seleção entre duas páginas é citada como `80--81`. Não são postas reticências nas pontas; para marcar um corte, use a opção de `[\ldots]`
 no menu do botão direito.
 
-Se a página sair como `?`, o número impresso não foi descoberto: corrija antes de usar a citação.
+Se a página sair como `?`, o número impresso não foi descoberto. **Informar o número…**, no aviso, abre a página e pergunta; depois é só copiar a citação de novo.
 
 ## Página impressa
 
 No alto do leitor há dois números: o da **página do arquivo** e o da **página impressa**. A citação usa o impresso.
 Os dois campos aceitam digitação, para ir direto a uma página.
 
-Se o impresso estiver errado ou faltando, clique no **lápis**, escreva o número que você vê na folha e confirme. A correção vale dali em diante,
-naquele documento, e fica guardada.
+O número é lido nas páginas. Quando elas não o mostram, ele é calculado pelo sumário, se vários capítulos concordarem.
+
+Se o impresso estiver errado ou faltando, clique no **lápis** e escreva o número que você vê na folha:
+
+- **Aplicar ao documento inteiro** conta todas as outras páginas a partir desta. É o mais comum.
+- **Vale daqui em diante** serve para documentos cuja numeração muda no meio.
+- **Não tem número impresso** usa a contagem de páginas do arquivo.
+
+A correção fica guardada e também completa os trechos que estavam na cesta sem página.
+
+Para resolver várias de uma vez, clique em **Sem número de página** na aba [Acervo](#acervo) e depois em **Numerar uma por uma**: cada obra abre numa página e pergunta o número dela.
 
 ## Obras no arquivo `.bib`
 
@@ -131,7 +160,7 @@ Dá para copiar ou salvar. O aplicativo se recusa a gravar por cima dos arquivos
 
 ## Conferir
 
-**Meu manuscrito** compara as citações diretas do seu texto com os PDFs. **Uma citação** descobre de onde veio um trecho.
+**Meu manuscrito** compara as citações e as paráfrases do seu texto com os PDFs. **Uma citação** descobre de onde veio um trecho.
 Nada é alterado no seu texto.
 
 ![Aba Conferir com um manuscrito e as diferenças achadas numa citação](images/pt-BR/check.png)
@@ -159,12 +188,30 @@ O que pede atenção vem primeiro. Clique numa citação para ver a comparação
 editor, volte ao aplicativo: a lista já está em dia, e as citações que você mudou voltam para **A conferir**.
 
 Ele entende texto entre aspas, `\enquote` e os ambientes `quote`, `quotation` e `displayquote`, seguidos dos comandos de citação usuais do
-biblatex e do natbib. Paráfrases não são conferidas. Citações traduzidas ficam de fora quando a chamada diz `tradução nossa`, a não ser que a nota
+biblatex e do natbib. Citações traduzidas ficam de fora quando a chamada diz `tradução nossa`, a não ser que a nota
 traga `Texto original: …`; aí o original é comparado.
 
 Os arquivos são lidos na ordem do documento principal, por `\input`, `\include`, `\subfile` e `\import`. As pastas chamadas `build`, `out`, `tmp`, `temp`, `old`,
 `backup`, `backups` ou `archive`, e as que começam com ponto ou sublinhado, são ignoradas. Se o manuscrito tem vários arquivos `.bib`, todos são lidos, e as entradas
 novas vão para o primeiro.
+
+### Paráfrases
+
+Uma nota que acompanha as suas próprias palavras não pode ser comparada palavra por palavra. **Paráfrases** mostra a sua frase ao lado da página citada, com as palavras em
+comum marcadas, e lista outras páginas da mesma obra que usam essas palavras. Clique em qualquer uma para abrir.
+
+![Uma frase do manuscrito ao lado da página citada, com as palavras em comum marcadas](images/pt-BR/paraphrases.png)
+
+| Situação | O que quer dizer |
+|---|---|
+| **Página combina** | A página citada está entre as que têm mais palavras em comum com a sua frase |
+| **Olhar de novo** | Outras páginas têm mais palavras em comum |
+| **Página não localizada**, **Sem página** | Não deu para abrir a página; veja as sugeridas |
+| **Outro idioma**, **Sem palavras em comum** | Não há como comparar as palavras: leia a página citada |
+| **Lida por você** | Você leu a página e aprovou |
+
+São só pistas, porque uma boa paráfrase troca as palavras. A decisão é sua: leia a página e clique em **Li: a página sustenta a minha frase**.
+O programa se lembra disso até você mudar a frase ou a página.
 
 ### Uma citação
 
@@ -175,7 +222,7 @@ Não achar um trecho não prova que ele é falso: pode ser outra edição, outra
 
 ## Acervo
 
-Lista as obras. **Mais → Tirar da pesquisa** deixa uma obra de fora sem mexer no Zotero nem no PDF; **Obras fora da pesquisa** traz de volta.
+Lista as obras. **Sem número de página** mostra aquelas cuja citação sairia como `p. ?`. **Mais → Tirar da pesquisa** deixa uma obra de fora sem mexer no Zotero nem no PDF; **Obras fora da pesquisa** traz de volta.
 
 Quando algo muda no Zotero ou nas suas pastas, a aba ganha um ponto (**Acervo •**). Clique em **Atualizar**. Dá para continuar pesquisando durante a atualização.
 
@@ -190,7 +237,7 @@ Tudo fica em `~/.local/share/academic-research`:
 
 | Arquivo | Conteúdo |
 |---|---|
-| `library.sqlite3` | índice dos PDFs, cesta, páginas corrigidas e dados completados das obras |
+| `library.sqlite3` | índice dos PDFs, grifos, cesta, paráfrases aprovadas, páginas corrigidas e dados completados das obras |
 | `synonyms.txt` | o seu dicionário |
 | `excluded.txt` | obras fora da pesquisa |
 | `settings.json` | preferências, com a lista de pastas e arquivos |

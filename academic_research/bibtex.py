@@ -34,7 +34,7 @@ def _nome(n):
 
 def entrada(chave, m):
     """m: dict with tipo, autor ('Surname, Name; ...'), tradutor, titulo, ano, editora, local, edicao,
-    doi, periodico, volume, numero, paginas, url, isbn, subtitulo, organizador, serie, nota."""
+    doi, periodico, volume, numero, paginas, url, isbn, subtitulo, organizador, contribuidor, serie, nota."""
     t = m.get("tipo", "book")
     tipo = {"journalArticle": "article", "book": "book", "bookSection": "incollection",
             "thesis": "thesis", "report": "report", "conferencePaper": "inproceedings"}.get(t, "misc")
@@ -45,8 +45,14 @@ def entrada(chave, m):
             campos.append(f"  {k} = {{{v}}},")
     if m.get("autor"):
         add("author", " and ".join(_nome(a) for a in m["autor"].split(";")))
+    nota, papel = m.get("nota"), (S.contributor()[1] or [""])[0]
     if m.get("organizador"):
         add("editor", " and ".join(_nome(a) for a in m["organizador"].split(";")))
+        if m.get("contribuidor") and papel:      # the editor field holds only one role
+            nota = "; ".join(filter(None, [f"{papel} {m['contribuidor']}", nota]))
+    elif m.get("contribuidor") and papel:
+        add("editor", " and ".join(_nome(a) for a in m["contribuidor"].split(";")))
+        add("editortype", papel)
     add("title", m.get("titulo"))
     add("subtitle", m.get("subtitulo"))
     if tipo == "article":
@@ -71,7 +77,7 @@ def entrada(chave, m):
     add("date", m.get("ano"))
     add("doi", m.get("doi"))
     add("isbn", m.get("isbn"))
-    add("note", m.get("nota"))
+    add("note", nota)
     if not m.get("doi"):
         add("url", m.get("url"))
     return f"@{tipo}{{{chave},\n" + "\n".join(campos) + "\n}"

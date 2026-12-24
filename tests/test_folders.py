@@ -267,12 +267,12 @@ class Janela(ComDialogo):
 
     def test_mudanca_na_pasta_e_avisada(self):
         self.soltar(self.nova)
-        self.assertEqual(self.w.abas.tabText(3), 'Library')
+        self.assertEqual(self.w.abas.tabText(4), 'Library')
         criar_pdf(self.nova/'Rios.pdf', pagina('Rios e cheias.'))
         self.w.assinatura_conferida = None
         self.w.verificar_fontes()
         self.esperar()
-        self.assertEqual(self.w.abas.tabText(3), 'Library •')
+        self.assertEqual(self.w.abas.tabText(4), 'Library •')
         self.assertIn('folders have changed', self.w.estado_zotero.text())
 
     def test_corrigir_os_dados_sem_gravar_no_bib(self):

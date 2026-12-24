@@ -53,6 +53,7 @@ class Leitor(QAbstractScrollArea):
     selecao_pronta = Signal()                   # the user released the mouse with text selected
     pedido_copia = Signal(str)
     pedido_menu = Signal(QPoint)
+    grifo_clicado = Signal(object)              # number of the highlight, or None when clicking elsewhere
     abriu = Signal()
     falhou = Signal(str)
 
@@ -72,6 +73,7 @@ class Leitor(QAbstractScrollArea):
         self.falhas = {}
         self.textos, self.marcas, self.marcas_trecho = {}, {}, {}
         self.alvos, self.trecho = set(), ()
+        self.grifos, self.grifo_atual = {}, None                # page -> [(number, colour, kind, has a note, boxes)]
         self.destino = None                     # (page, fraction of the top or None, already placed)
         self.modo_zoom, self.zoom, self.borda_texto = 'largura', 1., 0.
         self.ancora = self.foco = None          # (page, position in the text)
@@ -92,13 +94,13 @@ class Leitor(QAbstractScrollArea):
         self.setAccessibleName(tr('PDF reader'))
 
     # ---------- document ----------
-    def abrir(self, obra, pagina=1, alvos=(), trecho=()):
-        """Opens (or reuses) the work and shows the page; with a passage, scrolls to it."""
+    def abrir(self, obra, pagina=1, alvos=(), trecho=(), fracao=None):
+        """Opens (or reuses) the work and shows the page; with a passage, or a fraction of the page, scrolls to it."""
         self.alvos, self.trecho = set(alvos), tuple(trecho)
         self.marcas, self.marcas_trecho = {}, {}
         self.obra = obra
         self.limpar_selecao()
-        self.destino = [max(1, pagina), None, bool(alvos or trecho)]
+        self.destino = [max(1, pagina), fracao, bool(alvos or trecho)]
         # The same path is not enough: the PDF may have been replaced in Zotero.
         identidade = identidade_do_arquivo(obra.get('arquivo'))
         if self.identidade == identidade and self.tamanhos:
@@ -112,7 +114,7 @@ class Leitor(QAbstractScrollArea):
         self.arquivo = obra.get('arquivo')
         self.identidade = identidade
         self._pagina = max(1, pagina)            # already valid while the work opens
-        self.destino = [max(1, pagina), None, bool(alvos or trecho)]
+        self.destino = [max(1, pagina), fracao, bool(alvos or trecho)]
         self.mensagem = tr('Opening the document…')
         self.viewport().update()
         arq = self.arquivo or ''
@@ -132,6 +134,7 @@ class Leitor(QAbstractScrollArea):
         self.imagens.clear()
         self.falhas = {}
         self.textos, self.marcas, self.marcas_trecho = {}, {}, {}
+        self.grifos, self.grifo_atual = {}, None
         self.destino = None
         self.limpar_selecao()
         self.mensagem = tr('Search for something or open a work from your library.')
@@ -426,19 +429,27 @@ class Leitor(QAbstractScrollArea):
         fim = len(self.textos[p].texto) if p in self.textos else 0
         return (a if p == pa else 0), (b if p == pb else fim)
 
-    def _caminho_selecao(self, p, folha):
-        caminho = QPainterPath()
+    def _linhas_selecionadas(self, p):
+        """One box for each selected line of the page, in fractions of its size."""
         inicio, fim = self.faixa_selecionada(p)
-        if inicio >= fim:
-            return caminho
         por_linha = OrderedDict()
-        for w in self.textos[p].palavras:
+        for w in self.textos[p].palavras if inicio < fim else ():
             a, b = max(inicio, w.inicio), min(fim, w.fim)
             if a < b:
                 x0, x1 = w.limites(a-w.inicio)[0], w.limites(b-w.inicio-1)[1]
                 l = por_linha.setdefault(w.linha, [x0, w.caixa[1], x1, w.caixa[3]])
                 l[0], l[1], l[2], l[3] = min(l[0], x0), min(l[1], w.caixa[1]), max(l[2], x1), max(l[3], w.caixa[3])
-        for l in por_linha.values():            # continuous line, without gaps between words
+        return list(por_linha.values())
+
+    def caixas_selecionadas(self):
+        """{page: [box of each line]} of the selection, to keep as a highlight."""
+        a, b = self.paginas_selecionadas() or (1, 0)
+        paginas = {p: self._linhas_selecionadas(p) for p in range(a, b+1) if self.texto_da_pagina(p).palavras}
+        return {p: caixas for p, caixas in paginas.items() if caixas}
+
+    def _caminho_selecao(self, p, folha):
+        caminho = QPainterPath()
+        for l in self._linhas_selecionadas(p):  # continuous line, without gaps between words
             caminho.addRect(self.caixa_na_tela(folha, l))
         caminho.setFillRule(Qt.WindingFill)
         return caminho
@@ -463,6 +474,7 @@ class Leitor(QAbstractScrollArea):
             else:
                 tinta.setPen(QColor('#7a8590'))
                 tinta.drawText(folha, Qt.AlignCenter | Qt.TextWordWrap, self.falhas.get(p) or tr('Page {n}…').format(n=p))
+            self._pintar_grifos(tinta, p, folha)
             if p not in self.textos:
                 continue
             palavras = self.textos[p].palavras
@@ -491,6 +503,97 @@ class Leitor(QAbstractScrollArea):
             tinta.setBrush(QColor('#a9cdf7'))
             tinta.drawPath(selecao)
             tinta.restore()
+
+    # ---------- highlights ----------
+    def definir_grifos(self, grifos):
+        """The highlights of the open work, as highlights.listar returns them."""
+        self.grifos = {}
+        for g in grifos:
+            for p, caixas in g['caixas'].items():
+                self.grifos.setdefault(p, []).append((g['grifo'], g['cor'], g['tipo'], bool(g['anotacao']), caixas))
+        if not any(g['grifo'] == self.grifo_atual for g in grifos):
+            self.grifo_atual = None
+        self.viewport().update()
+
+    def marcar_grifo(self, ident):
+        if ident != self.grifo_atual:
+            self.grifo_atual = ident
+            self.viewport().update()
+
+    def _pintar_grifos(self, tinta, p, folha):
+        if p not in self.grifos:
+            return
+        tinta.save()
+        tinta.setClipRect(folha)
+        for ident, cor, tipo, nota, caixas in self.grifos[p]:
+            cor = QColor(cor)
+            na_tela = [self.caixa_na_tela(folha, c) for c in caixas]
+            tinta.setCompositionMode(QPainter.CompositionMode_Multiply)
+            tinta.setPen(Qt.NoPen)
+            if tipo == 'sublinhado':
+                tinta.setBrush(cor)
+                for r in na_tela:
+                    tinta.drawRect(QRectF(r.left(), r.bottom()-max(1.5, r.height()*.09), r.width(), max(1.5, r.height()*.09)))
+            else:
+                tinta.setBrush(QColor(*(round(255-(255-v)*.5) for v in (cor.red(), cor.green(), cor.blue()))))
+                caminho = QPainterPath()         # overlapping lines are painted only once
+                caminho.setFillRule(Qt.WindingFill)
+                for r in na_tela:
+                    caminho.addRect(r)
+                tinta.drawPath(caminho)
+            tinta.setCompositionMode(QPainter.CompositionMode_SourceOver)
+            if nota and na_tela:
+                self._pintar_balao(tinta, na_tela[0], folha, cor)
+            if ident == self.grifo_atual:
+                tinta.setRenderHint(QPainter.Antialiasing)
+                tinta.setBrush(Qt.NoBrush)
+                tinta.setPen(QPen(cor.darker(135), 1.6))
+                fora = QPainterPath()
+                for r in na_tela:
+                    linha = QPainterPath()
+                    linha.addRoundedRect(r.adjusted(-3, -2, 3, 2), 2, 2)
+                    fora = fora.united(linha)
+                tinta.drawPath(fora)
+                tinta.setRenderHint(QPainter.Antialiasing, False)
+        tinta.restore()
+
+    def _pintar_balao(self, tinta, linha, folha, cor):
+        """Small balloon in the margin: this highlight has a note."""
+        lado = max(9., min(16., folha.width()*.017))
+        r = QRectF(max(folha.left()+3, linha.left()-lado-7), linha.top()+1, lado, lado*.8)
+        balao = QPainterPath()
+        balao.addRoundedRect(r, 2.5, 2.5)
+        ponta = QPainterPath(QPointF(r.left()+lado*.25, r.bottom()-1))
+        ponta.lineTo(r.left()+lado*.25, r.bottom()+lado*.3)
+        ponta.lineTo(r.left()+lado*.6, r.bottom()-1)
+        tinta.setRenderHint(QPainter.Antialiasing)
+        tinta.setPen(QPen(cor.darker(150), 1))
+        tinta.setBrush(cor)
+        tinta.drawPath(balao.united(ponta))
+        tinta.setRenderHint(QPainter.Antialiasing, False)
+
+    def grifo_em(self, ponto):
+        """Number of the highlight under the point; of two that overlap, the smaller one."""
+        if not self.tamanhos:
+            return None
+        p = self.pagina_em(self.verticalScrollBar().value()+ponto.y())
+        folha, achados = self.retangulo_pagina(p), []
+        for ident, *_, caixas in self.grifos.get(p, ()):
+            na_tela = [self.caixa_na_tela(folha, c).adjusted(-1, -1, 1, 1) for c in caixas]
+            if any(r.contains(QPointF(ponto)) for r in na_tela):
+                achados.append((sum(r.width()*r.height() for r in na_tela), ident))
+        return min(achados)[1] if achados else None
+
+    def retangulo_grifo(self, ident):
+        """Area of the highlight on the screen, on its first visible page."""
+        for p in self.paginas_visiveis():
+            for outro, *_, caixas in self.grifos.get(p, ()):
+                if outro == ident:
+                    area = QRectF()
+                    for c in caixas:
+                        area = area.united(self.caixa_na_tela(self.retangulo_pagina(p), c))
+                    return area
+        return None
 
     # ---------- selection ----------
     def tem_selecao(self):
@@ -637,7 +740,8 @@ class Leitor(QAbstractScrollArea):
             self.pos_mouse = ponto.toPoint()
             self._focar(ponto)
         else:
-            self.viewport().setCursor(Qt.IBeamCursor if self._localizar(ponto) else Qt.ArrowCursor)
+            self.viewport().setCursor(Qt.PointingHandCursor if self.grifos and self.grifo_em(ponto) is not None else
+                                      Qt.IBeamCursor if self._localizar(ponto) else Qt.ArrowCursor)
 
     def mouseReleaseEvent(self, evento):
         if evento.button() != Qt.LeftButton:
@@ -648,6 +752,8 @@ class Leitor(QAbstractScrollArea):
             self.ancora = self.foco = None
         if self.tem_selecao():
             self.selecao_pronta.emit()
+        else:
+            self.grifo_clicado.emit(self.grifo_em(evento.position()))
 
     def mouseDoubleClickEvent(self, evento):
         achado = self._localizar(evento.position()) if evento.button() == Qt.LeftButton else None

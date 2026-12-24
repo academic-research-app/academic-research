@@ -269,10 +269,10 @@ def copiar_passagem(item, bib=None):
             'referencia': N.P.referencia(obra, str(item.get('impressa') or '').strip() or '?')}
 
 
-def gerar(itens, bib=None, banco=None, **opcoes):
+def gerar(itens, bib=None, banco=None, cabecalho=tr('Basket'), **opcoes):
     registros = ler_registros(bib)
     usadas = {k for k, _ in registros}
-    mapeadas, novas, notas, md = {}, [], [], ['# '+tr('Basket'), '']
+    mapeadas, novas, notas, md = {}, [], [], ['# '+cabecalho, '']
     trechos = []
     for item in itens:
         obra = item['obra']

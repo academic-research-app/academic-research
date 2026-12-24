@@ -123,7 +123,7 @@ def _servir():
             larg = max(1, min(LARGURA_MAXIMA, int(p['larg'])))
             e = larg / w
             alt = max(1, min(4 * LARGURA_MAXIMA, round(h * e)))
-            s = tela(1, larg, alt)                     # CAIRO_FORMAT_RGB24 = 0xffRRGGBB
+            s = tela(0, larg, alt)                     # CAIRO_FORMAT_ARGB32 on white: always opaque, also under the notes of the PDF
             if estado(s):
                 fim_tela(s)
                 raise ValueError('Not enough memory to show the page at this zoom.')

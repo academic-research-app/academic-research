@@ -8,6 +8,7 @@ import re
 import subprocess
 from pathlib import Path
 
+from . import settings as S
 from . import words as P
 
 INICIO, FINAL = 10, 3                                  # pages read at the beginning and at the end of the PDF
@@ -276,11 +277,20 @@ ROTULOS = (
 )
 
 
+def _rotulos():
+    """The labels above, plus the role added in Preferences."""
+    formas = S.contributor()[1]
+    if not formas:
+        return ROTULOS
+    formas = '|'.join(r'\s+'.join(map(re.escape, f.split())) for f in sorted(formas, key=len, reverse=True))
+    return (*ROTULOS, ('contribuidor', re.compile(rf'^\W*(?:{formas})(?=\W|$)', re.I)))
+
+
 def _ler_rotulos(linhas):
     """Lines that say what they are: “Translated by…”, “Tradução de…”, “Edited by…”."""
-    d = {}
+    d, rotulos = {}, _rotulos()
     for i, l in enumerate(linhas):
-        for campo, rx in ROTULOS:
+        for campo, rx in rotulos:
             m = rx.match(l) if campo not in d and len(l) < 110 else None
             if not m or campo == 'autor' and SELO.search(l):
                 continue

@@ -17,7 +17,7 @@ from .manuscript import Manuscrito
 
 TIPOS = ((tr('Book'), 'book'), (tr('Journal article'), 'journalArticle'), (tr('Book chapter'), 'bookSection'), (tr('Thesis'), 'thesis'),
          (tr('Report'), 'report'), (tr('Conference paper'), 'conferencePaper'), (tr('Other'), 'document'))
-EXEMPLOS = {'autor': tr('Surname, Name; another author'), 'tradutor': tr('Surname, Name'), 'organizador': tr('Surname, Name'),
+EXEMPLOS = {'autor': tr('Surname, Name; another author'), 'tradutor': tr('Surname, Name'), 'organizador': tr('Surname, Name'), 'contribuidor': tr('Surname, Name'),
             'edicao': tr('Only the number'), 'ano': tr('Year of this edition'), 'paginas': '10-25'}
 ORIGENS = {'zotero': 'Zotero', 'voce': tr('you'), 'pdf': tr('PDF file'), 'name': tr('file name')}
 
@@ -77,11 +77,11 @@ class Ficha(QWidget):
             campo = QLineEdit(valor)
             campo.setCursorPosition(0)
             campo.setPlaceholderText(EXEMPLOS.get(nome, ''))
-            campo.setAccessibleName(K.ROTULOS[nome])
+            campo.setAccessibleName(K.rotulo(nome))
             if conhecidos.get(nome):
                 campo.setCompleter(CompletaNome(conhecidos[nome], nome in K.NOMES, campo))
             campo.textChanged.connect(self.mudou)
-            rotulo = C.rotulo(K.ROTULOS[nome])
+            rotulo = C.rotulo(K.rotulo(nome))
             rotulo.setBuddy(campo)
             de_onde = C.botao(' ', lambda n=nome: self.mostrar_origem(n), plano=True)
             de_onde.setFocusPolicy(Qt.NoFocus)
@@ -192,14 +192,14 @@ class Ficha(QWidget):
             botao = self.origens[nome]
             botao.setText(texto)
             botao.setToolTip(tr('Show this page on the side') if do_pdf else '')
-            botao.setAccessibleName(f'{K.ROTULOS[nome]}: {texto}' if texto else '')
+            botao.setAccessibleName(f'{K.rotulo(nome)}: {texto}' if texto else '')
             botao.setEnabled(do_pdf)
         self.irma = K.irma(dados, self.registros) if not self.a_mao else None
         self.bt_irma.setVisible(bool(self.irma))
         if self.irma:
-            nomes = ', '.join(K.ROTULOS[c].lower() for c in self.irma[1])
+            nomes = ', '.join(K.rotulo(c).lower() for c in self.irma[1])
             self.bt_irma.setText(tr('Copy from {key}: {fields}').format(key=self.irma[0], fields=nomes))
-            self.bt_irma.setToolTip('\n'.join(f'{K.ROTULOS[c]}: {v}' for c, v in self.irma[1].items()))
+            self.bt_irma.setToolTip('\n'.join(f'{K.rotulo(c)}: {v}' for c, v in self.irma[1].items()))
         citada = self.item['chave'] in self.citadas
         self.nota_chave.setText(tr('{key} is already cited in your text. If you change it here, change it there too.').format(key=self.item['chave']) if citada else
                                 tr('The citations you have already copied use this key.'))

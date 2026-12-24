@@ -13,6 +13,7 @@ from .i18n import tr
 class PainelLeitor(QWidget):
     pedir_impressa = Signal(int)          # go to the printed page
     corrigir_daqui = Signal(int, int)     # PDF page, printed number
+    numerar_tudo = Signal(int, int)       # the same, for the whole document
     abrir_faixas = Signal()
     alternar_lateral = Signal()
     pedir_sumario = Signal(object)
@@ -102,6 +103,7 @@ class PainelLeitor(QWidget):
         dentro.addWidget(self.leitor)
         lay.addWidget(moldura, 1)
         self.selecao = C.BarraSelecao(self.leitor)
+        self.grifo = C.BarraGrifo(self.leitor)
 
         self.leitor.pagina_mudou.connect(self._mudou_pagina)
         self.leitor.zoom_mudou.connect(self._mudou_zoom)
@@ -113,11 +115,13 @@ class PainelLeitor(QWidget):
         self._habilitar(False)
 
     def resizeEvent(self, evento):
-        """In a narrow window the two buttons with text keep only the icon (the tooltip says what they do), instead of being cut."""
+        """In a narrow window the two buttons with text keep only the icon and then the label of the page goes away
+        (the tooltips say what they are), instead of being cut."""
         super().resizeEvent(evento)
-        for modo in (Qt.ToolButtonTextBesideIcon, Qt.ToolButtonIconOnly):
+        for modo, com_rotulo in ((Qt.ToolButtonTextBesideIcon, True), (Qt.ToolButtonIconOnly, True), (Qt.ToolButtonIconOnly, False)):
             for b in (self.bt_sumario, self.bt_neste):
                 b.setToolButtonStyle(modo)
+            self.rotulo_impressa.setVisible(com_rotulo)
             self.barra.invalidate()
             if self.barra.sizeHint().width() <= self.width():
                 break
@@ -189,10 +193,20 @@ class PainelLeitor(QWidget):
         self.numero_impresso = QSpinBox()
         self.numero_impresso.setRange(1, 100000)
         linha.addWidget(self.numero_impresso)
-        self.bt_daqui = C.botao(tr('Apply from here on'), self._corrigir, linha, principal=True,
+        linha.addStretch(1)
+        lay.addLayout(linha)
+        linha = QHBoxLayout()
+        self.bt_tudo = C.botao(tr('Apply to the whole document'), lambda: self._corrigir(self.numerar_tudo), linha, principal=True,
+                               dica=tr('All the other pages are counted from this one'))
+        self.bt_daqui = C.botao(tr('Apply from here on'), self._corrigir, linha,
                                 dica=tr('Renumbers from this page to the end of the PDF. Earlier pages do not change.'))
         lay.addLayout(linha)
-        C.botao(tr('Page ranges…'), self._faixas, lay, dica=tr('For documents whose numbering changes midway'))
+        linha = QHBoxLayout()
+        self.bt_pdf = C.botao(tr('It has no printed numbers'), self._usar_pdf, linha, plano=True,
+                              dica=tr('Uses the page count of the PDF file as the page number of the whole document'))
+        linha.addStretch(1)
+        lay.addLayout(linha)
+        C.botao(tr('Page ranges…'), self._faixas, linha, dica=tr('For documents whose numbering changes midway'))
 
     def mostrar_correcao(self):
         p = self.leitor.pagina
@@ -209,9 +223,14 @@ class PainelLeitor(QWidget):
         self.numero_impresso.setFocus()
         self.numero_impresso.selectAll()
 
-    def _corrigir(self):
+    def _corrigir(self, sinal=None):
         self.janela_correcao.hide()
-        self.corrigir_daqui.emit(self.pagina_correcao, self.numero_impresso.value())
+        self.numero_impresso.interpretText()
+        (sinal or self.corrigir_daqui).emit(self.pagina_correcao, self.numero_impresso.value())
+
+    def _usar_pdf(self):
+        self.janela_correcao.hide()
+        self.numerar_tudo.emit(1, 1)
 
     def _faixas(self):
         self.janela_correcao.hide()

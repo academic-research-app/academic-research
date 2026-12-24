@@ -5,14 +5,15 @@ from . import bibtex as B
 from . import core as N
 from . import export as E
 from . import front_matter as F
+from . import settings as S
 from .i18n import tr
 from .manuscript import limpar_tex
 
-NOMES = ('autor', 'organizador', 'tradutor')
+NOMES = ('autor', 'contribuidor', 'organizador', 'tradutor')
 LIVRO = ('titulo', 'subtitulo', 'autor', 'tradutor', 'editora', 'local', 'edicao', 'ano')
 ARTIGO = ('titulo', 'subtitulo', 'autor', 'periodico', 'volume', 'numero', 'paginas', 'ano', 'doi')
 EXTRAS = ('organizador', 'livro', 'serie', 'volume', 'paginas', 'isbn', 'doi', 'url', 'nota')
-TODOS = tuple(dict.fromkeys(LIVRO+ARTIGO+EXTRAS))
+TODOS = tuple(dict.fromkeys((*LIVRO, *ARTIGO, *EXTRAS, 'contribuidor')))
 ROTULOS = {'titulo': tr('Title'), 'subtitulo': tr('Subtitle'), 'autor': tr('Author'), 'organizador': tr('Editor'),
            'tradutor': tr('Translator'), 'editora': tr('Publisher'), 'local': tr('City'), 'edicao': tr('Edition'), 'ano': tr('Year'),
            'periodico': tr('Journal'), 'volume': tr('Volume'), 'numero': tr('Number'), 'paginas': tr('Pages'), 'doi': 'DOI', 'url': tr('Address (URL)'),
@@ -21,13 +22,17 @@ DO_BIB = {'titulo': ('title',), 'subtitulo': ('subtitle',), 'autor': ('author',)
           'local': ('address', 'location'), 'edicao': ('edition',), 'ano': ('year', 'date'), 'serie': ('series',)}
 
 
+def rotulo(campo):
+    return S.contributor()[0] or tr('Other role') if campo == 'contribuidor' else ROTULOS[campo]
+
+
 def campos_do_tipo(tipo):
     """(always on the screen, the others) for the type of the work."""
     if tipo in ('journalArticle', 'magazineArticle', 'newspaperArticle'):
         return ARTIGO, ('url', 'nota')
-    principais = LIVRO
+    principais = LIVRO[:3]+('contribuidor',)*bool(S.contributor()[0])+LIVRO[3:]
     if tipo in ('bookSection', 'conferencePaper'):
-        principais = LIVRO[:3]+('livro', 'organizador')+LIVRO[3:]+('paginas',)
+        principais = principais[:3]+('livro', 'organizador')+principais[3:]+('paginas',)
     return principais, tuple(c for c in EXTRAS if c not in principais and c != 'livro')
 
 
@@ -48,6 +53,9 @@ def sugerir(obra, lido=None):
     for campo, (valor, pagina) in lido.items():
         if campo not in dados and campo in TODOS and not (campo == 'subtitulo' and dados.get('titulo', ('', ''))[1] == 'voce'):
             dados[campo] = (valor, pagina)
+    # Some records already give this person as the author: not to repeat the name.
+    if dados.get('contribuidor', ('', 'voce'))[1] != 'voce' and _mesma(dados['contribuidor'][0], dados.get('autor', ('',))[0]):
+        del dados['contribuidor']
     return {c: dados.get(c, ('', '')) for c in TODOS}
 
 
@@ -74,6 +82,9 @@ def do_bib(campos):
                                                    for n in re.split(r'\s+and\s+', valor) if n.strip())))
         elif valor:
             dados[nosso] = limpar_tex(valor)
+    papel = S.contributor()[1]
+    if papel and campos.get('editor') and (campos.get('editortype') or '').casefold() in map(str.casefold, papel):
+        dados['contribuidor'] = do_bib({'author': campos['editor']}).get('autor', '')
     return {k: v for k, v in dados.items() if v}
 
 
@@ -105,7 +116,7 @@ def conferir(dados, tipo, chave, usadas):
             erros.append(tr('The key {key} already exists in your .bib file.').format(key=chave))
     pedidos = (('autor', 'periodico', 'ano') if tipo == 'journalArticle' else ('autor', 'ano') if tipo in ('document', 'webpage', 'report', 'thesis', 'preprint')
                else ('autor', 'editora', 'local', 'ano'))
-    faltam = [ROTULOS[c].lower() for c in pedidos if not dados.get(c) and not (c == 'autor' and dados.get('organizador'))]
+    faltam = [rotulo(c).lower() for c in pedidos if not dados.get(c) and not (c == 'autor' and dados.get('organizador'))]
     ano = dados.get('ano', '')
     if ano and not re.fullmatch(r'\d{3,4}(?:[-/]\d{1,4}){0,2}', ano):
         avisos.append(tr('The year usually has only digits, like 2019.'))

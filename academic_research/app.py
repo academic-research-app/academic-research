@@ -22,6 +22,7 @@ from . import checking as L
 from . import manuscript as M
 from . import dialogs as D
 from . import folders as G
+from . import highlights as H
 from . import record as F
 from . import zotero as O
 from . import export as E
@@ -33,6 +34,10 @@ from .pdf_engine import Motor
 from . import __version__, settings as S
 from .i18n import tr, trn
 from .reader_panel import PainelLeitor
+from .highlights_panel import PainelGrifos
+
+# Position of each tab, also used by the shortcuts Ctrl+1 to Ctrl+5.
+BUSCA, GRIFOS, CESTA, CONFERIR, ACERVO = range(5)
 
 
 def criar_atalho(pasta=None, comando=None):
@@ -121,6 +126,8 @@ class Janela(QMainWindow):
         self.fechando = False
         self.atualizando = False
         self.passagem = None                 # the last passage opened, from any tab
+        self.sem_numero, self.numerando = set(), False       # works without printed numbers; asking for them one by one
+        self.sem_pagina = None               # (work, function) of the citation copied as “p. ?”
         self.resultados = []
         self.resultado = None
         self.contexto = None
@@ -154,6 +161,8 @@ class Janela(QMainWindow):
         botao('', lambda: D.mostrar_ajuda(self), cl, 'ajuda', tr('Keyboard shortcuts (F1)'), plano=True)
         self.abas.setCornerWidget(canto)
         self.construir_busca()
+        self.grifos = PainelGrifos(self)
+        self.abas.addTab(self.grifos, tr('Highlights'))
         self.construir_cesta()
         self.construir_conferencia()
         self.construir_acervo()
@@ -176,6 +185,7 @@ class Janela(QMainWindow):
         self.criar_atalhos()
         self.carregar_acervo()
         self.carregar_cesta()
+        self.grifos.carregar()
         self.restaurar_janela()
         self.assinatura_conferida, self.verificando, self.pedido_fontes, self.ciclos, self.ultimo_aviso = None, False, 0, 0, None
         self.timer = QTimer(self)
@@ -191,10 +201,16 @@ class Janela(QMainWindow):
         p.alternar_lateral.connect(self.alternar_lateral)
         p.pedir_impressa.connect(self.ir_para_impressa)
         p.corrigir_daqui.connect(lambda pdf, n: self.proteger(lambda: self.corrigir_daqui(pdf, n)))
+        p.numerar_tudo.connect(lambda pdf, n: self.proteger(lambda: self.numerar_tudo(pdf, n)))
         p.abrir_faixas.connect(self.corrigir_paginas)
         p.pesquisar_neste.connect(lambda: self.leitor.obra and self.pesquisar_em(self.leitor.obra))
         p.pedir_sumario.connect(self.ler_sumario)
         p.selecao.pedido.connect(self.acao_da_selecao)
+        p.selecao.grifar.connect(self.grifos.grifar)
+        p.selecao.paleta.usar(self.config.value('cor_grifo') or C.PADRAO)
+        p.grifo.pedido.connect(self.grifos.acao_da_barra)
+        p.grifo.colorir.connect(lambda cor: self.grifos.colorir(cor, p.grifo.ident) or p.grifo.paleta.usar(cor))
+        self.leitor.grifo_clicado.connect(self.grifos.clicou)
         self.leitor.pagina_mudou.connect(lambda _: self.atualizar_impressa())
         self.leitor.pedido_copia.connect(self.copiar_texto_leitor)
         self.leitor.pedido_menu.connect(self.menu_leitor)
@@ -211,6 +227,7 @@ class Janela(QMainWindow):
         atalho('F3', lambda: self.andar_passagem(1))
         atalho('Shift+F3', lambda: self.andar_passagem(-1))
         atalho('Ctrl+D', self.adicionar_o_que_estiver)
+        atalho('Ctrl+H', self.grifos.grifar)
         atalho('Ctrl+Shift+C', self.copiar_o_que_estiver)
         for t in ('Ctrl++', 'Ctrl+='):
             atalho(t, lambda: self.leitor.mudar_zoom(1))
@@ -220,7 +237,7 @@ class Janela(QMainWindow):
         atalho('F11', lambda: self.setWindowState(self.windowState() ^ Qt.WindowFullScreen))
         atalho('F1', lambda: D.mostrar_ajuda(self))
         atalho('Ctrl+,', self.preferencias)
-        for i in range(4):
+        for i in range(5):
             atalho(f'Ctrl+{i+1}', lambda i=i: self.mostrar_aba(i))
 
     def mostrar_aba(self, i):
@@ -305,6 +322,7 @@ class Janela(QMainWindow):
     def closeEvent(self, evento):
         """Closes on the first click: finishes the work being saved and drops the rest."""
         self.gravar_detalhes_cesta()
+        self.grifos.gravar_nota()
         self.proteger(self.salvar_janela)
         self.fechando = True
         self.timer.stop()
@@ -442,7 +460,7 @@ class Janela(QMainWindow):
 
     def acompanhar_manuscrito(self):
         """Whoever corrects the text in the editor and comes back here finds the list up to date."""
-        if self.abas.currentIndex() == 2 and self.modo_livro() and not self.conferindo:
+        if self.abas.currentIndex() == CONFERIR and self.modo_livro() and not self.conferindo:
             self.reler_manuscrito()
 
     def changeEvent(self, evento):
@@ -772,12 +790,12 @@ class Janela(QMainWindow):
         return b
 
     def focar_busca(self):
-        self.mostrar_aba(0)
+        self.mostrar_aba(BUSCA)
         self.consulta.setFocus()
         self.consulta.selectAll()
 
     def pesquisar(self, texto):
-        self.mostrar_aba(0)
+        self.mostrar_aba(BUSCA)
         self.consulta.setText(texto)
         self.buscar()
 
@@ -1052,12 +1070,12 @@ class Janela(QMainWindow):
         self.contagem.setText(texto+(' · '+tr('the best {n} are listed').format(n=n) if n < total else ''))
 
     def andar_passagem(self, passo):
-        if self.abas.currentIndex() == 2 and self.modo_livro():
+        if self.abas.currentIndex() == CONFERIR and self.modo_livro():
             q = self.quadro_livro
             if q.topLevelItemCount():
                 q.setCurrentItem(q.topLevelItem(max(0, min(q.topLevelItemCount()-1, q.indexOfTopLevelItem(q.currentItem())+passo))))
             return
-        lista = self.lista_cesta if self.abas.currentIndex() == 1 else self.achados if self.abas.currentIndex() == 2 else self.lista
+        lista = {CESTA: self.lista_cesta, CONFERIR: self.achados, GRIFOS: self.grifos.lista}.get(self.abas.currentIndex(), self.lista)
         if lista.count():
             lista.setCurrentRow(max(0, min(lista.count()-1, lista.currentRow()+passo)))
 
@@ -1070,9 +1088,10 @@ class Janela(QMainWindow):
         self.passagem = p
         self.abrir_no_leitor(p['obra'], p['pdf_pag'], alvos, radicais_do_trecho(p['trecho'], p['obra'].get('idioma')))
 
-    def abrir_no_leitor(self, obra, pagina=1, alvos=(), trecho=()):
+    def abrir_no_leitor(self, obra, pagina=1, alvos=(), trecho=(), fracao=None):
         self.painel.mostrar_obra(obra)
-        self.leitor.abrir(obra, pagina, alvos, trecho)
+        self.leitor.abrir(obra, pagina, alvos, trecho, fracao)
+        self.grifos.mudou_obra()
         self.atualizar_ficha_bib()
         if obra['id'] in self.so_imagem:
             self.recado.mostrar(tr('This PDF is image-only: you can read it, but not search it or copy its text.'))
@@ -1106,7 +1125,55 @@ class Janela(QMainWindow):
             return
         N.corrigir_daqui(obra['id'], pdf, numero, self.banco)
         self.depois_da_numeracao(obra['id'])
-        self.recado.mostrar(tr('Numbering fixed from page {n} of the PDF onwards.').format(n=pdf))
+        self.avisar_numeracao(tr('Numbering fixed from page {n} of the PDF onwards.').format(n=pdf))
+
+    def numerar_tudo(self, pdf, numero):
+        obra = self.leitor.obra
+        if obra and self.leitor.total_paginas and not self.recusar_durante_atualizacao():
+            N.numerar_tudo(obra['id'], pdf, numero, self.banco)
+            self.depois_da_numeracao(obra['id'])
+            self.avisar_numeracao(tr('The whole document is numbered.'))
+
+    def avisar_numeracao(self, texto):
+        """After a fix: copies again the citation that had come out as “p. ?”, or goes on to the next work without numbers."""
+        refazer, self.sem_pagina = self.sem_pagina, None
+        if refazer and refazer[0] == self.leitor.obra['id']:
+            self.recado.mostrar(texto, tr('Copy the citation again'), refazer[1])
+        elif self.numerando and self.sem_numero:
+            self.recado.mostrar(texto, tr('Next work ({n} left)').format(n=len(self.sem_numero)), self.numerar_proxima, 20000)
+        else:
+            self.numerando = False
+            self.recado.mostrar(texto)
+
+    def numerar_proxima(self):
+        """Opens the next work of the list without numbers, on a page that must have one, with the question already on the screen."""
+        obras = [o for o in self.obras_a_vista() if o['id'] in self.sem_numero]
+        atual = self.leitor.obra['id'] if self.leitor.obra else None
+        ids = [o['id'] for o in obras]
+        obra = next(iter(obras[ids.index(atual)+1:] if atual in ids else obras), obras[0] if obras else None)
+        if obra:
+            self.numerando = True
+            self.perguntar_numero(obra, self.pagina_com_numero(obra))
+
+    @staticmethod
+    def pagina_com_numero(obra):
+        """A page well inside the document: the first ones rarely show their number."""
+        total = obra['n_paginas'] or 1
+        return max(1, min(total, max(8, total//3)))
+
+    def perguntar_numero(self, obra, pdf):
+        """Shows a page of the work and asks for the number printed on it."""
+        self.passagem = None
+        self.abrir_no_leitor(obra, pdf)
+
+        def quando_abrir():
+            if self.leitor.obra and self.leitor.obra['id'] == obra['id'] and self.leitor.total_paginas:
+                self.leitor.ir_para(pdf)
+                QTimer.singleShot(0, self.painel.mostrar_correcao)
+        if self.leitor.total_paginas and not self.leitor.ocupado():
+            quando_abrir()
+        else:
+            self.leitor.abriu.connect(quando_abrir, Qt.SingleShotConnection)
 
     def corrigir_paginas(self, obra=None):
         obra = obra or self.leitor.obra
@@ -1123,7 +1190,13 @@ class Janela(QMainWindow):
             p['impressa'] = impressa(p['pdf_pag'])
         self.lista.viewport().update()
         self.achados.viewport().update()
+        self.grifos.carregar()
         self.atualizar_impressa()
+        self.sem_numero = N.obras_sem_numero(self.banco)
+        self.filtrar_acervo()
+        obra = next((o for o in self.obras if o['id'] == oid), None)
+        if obra and N.completar_cesta(obra, self.banco):
+            self.carregar_cesta()
         if self.esquecer_conferencias(lambda _, r: r.get('passagem') and r['passagem']['obra']['id'] == oid):
             self.mostrar_citacoes()          # their pages were compared with the old numbering
 
@@ -1139,7 +1212,7 @@ class Janela(QMainWindow):
         a, b = self.leitor.paginas_selecionadas() or (self.leitor.pagina, self.leitor.pagina)
         ia, ib = self.impressa(obra, a), self.impressa(obra, b)
         impressa = ia if a == b else f'{ia}-{ib}' if ia and ib else ''
-        return {'obra': obra, 'pdf_pag': a, 'impressa': impressa, 'trecho': self.texto_selecionado()}
+        return {'obra': obra, 'pdf_pag': a, 'pdf_fim': b, 'impressa': impressa, 'trecho': self.texto_selecionado()}
 
     def texto_selecionado(self):
         return self.preparar_texto_copia(self.leitor.texto_bruto_selecionado(), self.leitor.obra)
@@ -1165,6 +1238,12 @@ class Janela(QMainWindow):
         a = menu.addAction(tr('Add selection to basket'), self.adicionar_selecao)
         a.setEnabled(tem)
         a.setShortcut('Ctrl+D')
+        sub = menu.addMenu(tr('Highlight'))
+        sub.setEnabled(tem)
+        for cor, nome in H.CORES.items():
+            a = sub.addAction(C.bolinha(cor), nome, lambda c=cor: self.grifos.grifar(c))
+            if cor == (self.config.value('cor_grifo') or H.PADRAO):
+                a.setShortcut('Ctrl+H')
         menu.addSeparator()
         aberto = bool(self.leitor.total_paginas)
         for texto, acao in ((tr('Copy citation for this page'), lambda: self.copiar_metadados_leitor('tex')),
@@ -1233,20 +1312,33 @@ class Janela(QMainWindow):
         else:
             r = E.copiar_passagem(passagem)
             self.copiar_pronto(T.citar(texto, r['tex'], bloco=formato == 'bloco', **self.opcoes_copia()),
-                               *self.aviso_da_nota(r, passagem, tr('Quotation copied')))
+                               *self.aviso_da_nota(r, passagem, tr('Quotation copied'), lambda p: self.copiar_texto(texto, formato, p)))
 
-    def aviso_da_nota(self, r, passagem, inicio):
+    def aviso_da_nota(self, r, passagem, inicio, refazer=None):
         """What the author must know before pasting: unknown page, new work or uncertain edition."""
         pagina = str(passagem.get('impressa') or '')
         texto = tr('{what}: {key}, p. {page}.').format(what=inicio, key=r['chave'], page=pagina or '?')
         if not pagina:
-            texto += tr(' The printed page number was not detected; check the page and fix it with the pencil in the reader.')
+            texto += tr(' The printed page number was not detected.')
+            obra = passagem['obra']
+            if refazer and obra['id'] in self.sem_numero:
+                return texto, tr('Say the number…'), lambda: self.numerar_e_refazer(passagem, refazer)
+            texto += tr(' Check the page and fix it with the pencil in the reader.')
         if not r['existe']:
             obra = passagem['obra']
             return texto+tr(' The work is not in your .bib file yet.'), tr('Add to .bib'), lambda: self.adicionar_obras_ao_bib([obra])
         if self.situacao(passagem['obra'])['incerta']:
             texto += tr(' Check that the PDF is the same edition as in your .bib file.')
         return texto, '', None
+
+    def numerar_e_refazer(self, passagem, refazer):
+        """Asks for the number of the page just cited; then the citation can be copied again, now complete."""
+        def copiar():
+            impressa = N.numeracao(passagem['obra'], self.banco)
+            paginas = [impressa(p) for p in dict.fromkeys((passagem['pdf_pag'], passagem.get('pdf_fim') or passagem['pdf_pag']))]
+            refazer({**passagem, 'impressa': '-'.join(paginas) if all(paginas) else ''})
+        self.sem_pagina = passagem['obra']['id'], lambda: self.proteger(copiar)
+        self.perguntar_numero(passagem['obra'], passagem['pdf_pag'])
 
     def copiar_texto_leitor(self, formato):
         def copiar():
@@ -1272,7 +1364,7 @@ class Janela(QMainWindow):
     def copiar_metadados(self, p, formato):
         r = E.copiar_passagem(p)
         if formato == 'tex':
-            self.copiar_pronto(r['tex'], *self.aviso_da_nota(r, p, tr('Citation copied')))
+            self.copiar_pronto(r['tex'], *self.aviso_da_nota(r, p, tr('Citation copied'), lambda p: self.copiar_metadados(p, formato)))
         elif formato == 'bib':
             self.copiar_pronto(r['bib'], (tr('.bib entry copied. The work is already in your .bib file as {key}.') if r['existe']
                                           else tr('.bib entry copied. Suggested key: {key}.')).format(key=r['chave']))
@@ -1282,9 +1374,11 @@ class Janela(QMainWindow):
     def copiar_o_que_estiver(self):
         if self.leitor.tem_selecao():
             self.copiar_texto_leitor('curta')
-        elif self.abas.currentIndex() == 1:
+        elif self.abas.currentIndex() == CESTA:
             self.copiar_trecho_cesta('curta')
-        elif self.abas.currentIndex() == 2:
+        elif self.abas.currentIndex() == GRIFOS:
+            self.grifos.copiar('curta')
+        elif self.abas.currentIndex() == CONFERIR:
             self.copiar_achado('curta')
         else:
             self.copiar_trecho_busca('curta')
@@ -1318,7 +1412,7 @@ class Janela(QMainWindow):
         def gravar():
             nova = N.adicionar(p, self.banco)
             self.carregar_cesta()
-            self.recado.mostrar(tr('Added to the basket.') if nova else tr('This passage was already in the basket.'), tr('See basket'), lambda: self.mostrar_aba(1), 4000)
+            self.recado.mostrar(tr('Added to the basket.') if nova else tr('This passage was already in the basket.'), tr('See basket'), lambda: self.mostrar_aba(CESTA), 4000)
         self.proteger(gravar)
 
     def adicionar(self):
@@ -1334,9 +1428,11 @@ class Janela(QMainWindow):
     def adicionar_o_que_estiver(self):
         if self.leitor.tem_selecao():
             self.adicionar_selecao()
-        elif self.abas.currentIndex() == 2:
+        elif self.abas.currentIndex() == CONFERIR:
             self.guardar(self.passagem_conferida())
-        elif self.abas.currentIndex() == 0:
+        elif self.abas.currentIndex() == GRIFOS:
+            self.grifos.levar_para_cesta()
+        elif self.abas.currentIndex() == BUSCA:
             self.adicionar()
 
     def construir_cesta(self):
@@ -1416,7 +1512,7 @@ class Janela(QMainWindow):
         self.editando = None
         self.lista_cesta.preencher(itens)
         n = len(itens)
-        self.abas.setTabText(1, tr('Basket ({n})').format(n=n) if n else tr('Basket'))
+        self.abas.setTabText(CESTA, tr('Basket ({n})').format(n=n) if n else tr('Basket'))
         self.resumo_cesta.setText(trn('{n} passage', '{n} passages', n)+' · '+tr('drag to change the order'))
         self.centro_cesta.setCurrentIndex(1 if n else 0)
         linha = next((i for i, p in enumerate(itens) if p['id'] == atual), None)
@@ -1528,7 +1624,7 @@ class Janela(QMainWindow):
         linha = QHBoxLayout()
         linha.setSpacing(4)
         self.bt_meu_livro = botao(tr('My manuscript'), lambda: self.mudar_modo(1), linha,
-                                  dica=tr('Compare the direct quotations of your manuscript with the PDFs'))
+                                  dica=tr('Compare the quotations and paraphrases of your manuscript with the PDFs'))
         self.bt_citacao = botao(tr('One quotation'), lambda: self.mudar_modo(0), linha, dica=tr('Find out which work and page a passage comes from'))
         grupo = QButtonGroup(self)
         for b in (self.bt_meu_livro, self.bt_citacao):
@@ -1740,6 +1836,18 @@ class Janela(QMainWindow):
         self.bt_trocar.setText(tr('Switch')+'  ▾')
         lay.addWidget(cartao)
         linha = QHBoxLayout()
+        linha.setSpacing(4)
+        self.bt_diretas = botao(tr('Direct quotations'), lambda: self.mudar_tipo(False), linha, dica=tr('Text in quotation marks or in a block, compared word by word'))
+        self.bt_parafrases = botao(tr('Paraphrases'), lambda: self.mudar_tipo(True), linha,
+                                   dica=tr('Your own words with a citation: shows the cited page beside your sentence, for you to decide'))
+        grupo = QButtonGroup(self)
+        for b in (self.bt_diretas, self.bt_parafrases):
+            b.setCheckable(True)
+            grupo.addButton(b)
+        self.bt_diretas.setChecked(True)
+        linha.addStretch(1)
+        lay.addLayout(linha)
+        linha = QHBoxLayout()
         self.capitulo, self.obra_citada = C.Escolha(tr('Chapter')), C.Escolha(tr('Cited work'))
         self.capitulo.currentIndexChanged.connect(lambda _: self.mostrar_obras_citadas())
         self.obra_citada.currentIndexChanged.connect(lambda _: self.mostrar_citacoes())
@@ -1748,15 +1856,15 @@ class Janela(QMainWindow):
         lay.addLayout(linha)
         linha = QHBoxLayout()
         self.bt_livro = botao(tr('Check'), self.conferir_livro, linha, principal=True,
-                              dica=tr('Compares each quotation of the list with the PDF of the cited work. Nothing is changed.'))
+                              dica=tr('Compares each item of the list with the PDF of the cited work. Nothing is changed.'))
         linha.addStretch(1)
         lay.addLayout(linha)
         self.estado_livro = rotulo('', 'suave', True)
         lay.addWidget(self.estado_livro)
         self.quadro_livro = QTreeWidget()
-        self.quadro_livro.setAccessibleName(tr('Quotations of the manuscript'))
+        self.quadro_livro.setAccessibleName(tr('Citations of the manuscript'))
         self.quadro_livro.setRootIsDecorated(False)
-        self.quadro_livro.setHeaderLabels([tr('Status'), tr('Quotation'), tr('Page')])
+        self.quadro_livro.setHeaderLabels([tr('Status'), tr('Text'), tr('Page')])
         self.quadro_livro.setUniformRowHeights(True)
         self.quadro_livro.setColumnWidth(0, 116)
         self.quadro_livro.setColumnWidth(2, 62)
@@ -1769,11 +1877,51 @@ class Janela(QMainWindow):
         divisor.addWidget(self.quadro_livro)
         self.detalhe_livro = QTextBrowser()
         self.detalhe_livro.setOpenLinks(False)
+        self.detalhe_livro.anchorClicked.connect(lambda url: self.abrir_pagina_sugerida(url.toString()))
         self.detalhe_livro.setMinimumHeight(110)
         divisor.addWidget(self.detalhe_livro)
-        divisor.setSizes([330, 190])
+        divisor.setSizes([300, 250])
         lay.addWidget(divisor, 1)
+        self.bt_aprovar = botao(tr('I read it: the page supports my sentence'), self.aprovar_parafrase)
+        self.bt_aprovar.hide()
+        linha = QHBoxLayout()
+        linha.addWidget(self.bt_aprovar)
+        linha.addStretch(1)
+        lay.addLayout(linha)
         return quadro
+
+    def do_manuscrito(self):
+        """The citations of the chosen kind: direct quotations or paraphrases."""
+        return (self.leitura or {}).get('parafrases' if self.bt_parafrases.isChecked() else 'citacoes', [])
+
+    def mudar_tipo(self, parafrases):
+        (self.bt_parafrases if parafrases else self.bt_diretas).setChecked(True)
+        self.mostrar_manuscrito()
+
+    def abrir_pagina_sugerida(self, qual):
+        linha = self.quadro_livro.currentItem()
+        i = self.no_quadro[linha.data(0, Qt.UserRole)] if linha else {}
+        p = i.get('passagem') if qual == 'citada' else i.get('outras', [])[int(qual.partition(':')[2])]
+        if p:
+            self.abrir_parafrase(i, p)
+
+    def abrir_parafrase(self, i, p):
+        self.abrir_passagem(p, {(x,) for x in i['radicais']})
+
+    def aprovar_parafrase(self):
+        """Only the author can say that a paraphrase is faithful; the answer is kept until the sentence or the page changes."""
+        linha = self.quadro_livro.currentItem()
+        i = self.no_quadro[linha.data(0, Qt.UserRole)] if linha else None
+        if not i:
+            return
+        sim, n = not i.get('aprovada'), linha.data(0, Qt.UserRole)
+
+        def gravar():
+            N.aprovar_parafrase(L.marca_parafrase(i), sim, self.banco)
+            self.mostrar_citacoes()
+            if sim and self.no_quadro:              # the next one to read takes its place in the list
+                self.quadro_livro.setCurrentItem(self.quadro_livro.topLevelItem(min(n, len(self.no_quadro)-1)))
+        self.proteger(gravar)
 
     def mostrar_manuscrito(self):
         """Name, folder, chapters, works and quotations of the manuscript in use. The number after each name counts quotations."""
@@ -1783,8 +1931,10 @@ class Janela(QMainWindow):
         self.rotulo_pasta.setToolTip('\n'.join(map(str, (E.PASTA, *E.bibs()))) if ha else '')
         self.bt_escolher.setVisible(not ha)
         self.bt_trocar.setVisible(ha)
-        lido = self.leitura or {'citacoes': [], 'capitulos': [], 'nivel': 'chapter'}
-        quantas = Counter(c['capitulo'] for c in lido['citacoes'])
+        lido = self.leitura or {'citacoes': [], 'parafrases': [], 'capitulos': [], 'nivel': 'chapter'}
+        for b, nome, qual in ((self.bt_diretas, tr('Direct quotations'), 'citacoes'), (self.bt_parafrases, tr('Paraphrases'), 'parafrases')):
+            b.setText(f'{nome} ({len(lido[qual])})' if lido[qual] else nome)
+        quantas = Counter(c['capitulo'] for c in self.do_manuscrito())
         todos = {'chapter': tr('All chapters'), 'section': tr('All sections')}.get(lido['nivel'], tr('All files'))
         self.capitulo.preencher([(todos, '', True)]+[
             (f"{c['titulo']} ({quantas[c['titulo']]})", c['titulo'], bool(quantas[c['titulo']])) for c in lido['capitulos']
@@ -1792,7 +1942,7 @@ class Janela(QMainWindow):
         self.mostrar_obras_citadas()
 
     def mostrar_obras_citadas(self):
-        citacoes = M.recortar((self.leitura or {}).get('citacoes', []), self.capitulo.currentData())
+        citacoes = M.recortar(self.do_manuscrito(), self.capitulo.currentData())
         quantas, campos = Counter(c['chave'] for c in citacoes), dict(self.registros())
         nomes = sorted(((E.nome_curto(k, campos.get(k, {})), k) for k in quantas), key=lambda x: N.normalizar(x[0]))
         self.obra_citada.preencher([(tr('All works'), '', True)]+[(f'{nome} ({quantas[k]})', k, True) for nome, k in nomes])
@@ -1802,10 +1952,17 @@ class Janela(QMainWindow):
         """The chosen quotations, with the last result of each one. First, what needs attention."""
         q, atual = self.quadro_livro, None
         antes = q.currentItem() and M.identidade(self.no_quadro[q.currentItem().data(0, Qt.UserRole)])
-        cores = {'atencao': C.AVISO, 'certo': C.CERTO}
-        ordem = {'atencao': 0, 'novo': 1, 'sem': 2, 'certo': 3}
-        citacoes = M.recortar((self.leitura or {}).get('citacoes', []), self.capitulo.currentData(), self.obra_citada.currentData())
-        self.no_quadro = sorted(({**c, **self.resultados_livro.get(M.identidade(c), L.A_CONFERIR)} for c in citacoes), key=lambda i: ordem[i['nivel']])
+        cores = {'atencao': C.AVISO, 'certo': C.CERTO, 'perto': C.DESTAQUE}
+        ordem = {'atencao': 0, 'novo': 1, 'perto': 2, 'sem': 3, 'certo': 4}
+        parafrases = self.bt_parafrases.isChecked()
+        citacoes = M.recortar(self.do_manuscrito(), self.capitulo.currentData(), self.obra_citada.currentData())
+        novas = L.PARAFRASE_NOVA if parafrases else L.A_CONFERIR
+        itens = [{**c, **self.resultados_livro.get(M.identidade(c), novas)} for c in citacoes]
+        lidas = N.parafrases_lidas(self.banco) if parafrases else ()
+        for i in itens if lidas else ():
+            if L.marca_parafrase(i) in lidas:
+                i.update(L.APROVADA, aprovada=True)
+        self.no_quadro = sorted(itens, key=lambda i: ordem[i['nivel']])
         q.blockSignals(True)
         q.clear()
         for n, i in enumerate(self.no_quadro):
@@ -1824,23 +1981,31 @@ class Janela(QMainWindow):
 
     def selecionar_do_livro(self, linha, abrir=True):
         self.detalhe_livro.clear()
+        i = self.no_quadro[linha.data(0, Qt.UserRole)] if linha else {}
+        self.bt_aprovar.setVisible(bool(i.get('parafrase')))
+        self.bt_aprovar.setText(tr('Read again') if i.get('aprovada') else tr('I read it: the page supports my sentence'))
         if linha:
-            i = self.no_quadro[linha.data(0, Qt.UserRole)]
             self.detalhe_livro.setHtml(L.detalhe_html(i))
             if abrir and i.get('passagem'):
-                self.abrir_passagem(i['passagem'])
+                if 'radicais' in i:
+                    self.abrir_parafrase(i, i['passagem'])
+                else:
+                    self.abrir_passagem(i['passagem'])
 
     def mostrar_estado_livro(self):
         """The button and the sentence above the list: what is missing, what is known, or why there is nothing to check."""
         ocupado, n, lido = bool(self.conferindo), len(self.no_quadro), self.leitura
-        niveis = Counter(i['nivel'] for i in self.no_quadro)
+        niveis = Counter('lida' if i.get('aprovada') else i['nivel'] for i in self.no_quadro)
         for w in (self.capitulo, self.obra_citada):
             w.setEnabled(not ocupado and w.count() > 1)
         self.bt_trocar.setEnabled(not ocupado)
-        self.detalhe_livro.setPlaceholderText(tr('Click a quotation to see the comparison and open the page of the PDF.') if n else '')
+        parafrases = self.bt_parafrases.isChecked()
+        self.detalhe_livro.setPlaceholderText('' if not n else tr('Click a sentence to see it beside the cited page.') if parafrases else
+                                              tr('Click a quotation to see the comparison and open the page of the PDF.'))
+        por_ver = [i for i in self.no_quadro if M.identidade(i) not in self.resultados_livro]
         self.bt_livro.setEnabled(ocupado or n > 0)
-        self.bt_livro.setText(tr('Stop') if ocupado else tr('Check') if not n else tr('Check again') if not niveis['novo'] else
-                              trn('Check {n} quotation', 'Check {n} quotations', n))
+        self.bt_livro.setText(tr('Stop') if ocupado else tr('Check') if not n else tr('Check again') if not por_ver else
+                              trn('Compare {n} paraphrase', 'Compare {n} paraphrases', n) if parafrases else trn('Check {n} quotation', 'Check {n} quotations', n))
         if ocupado:
             return
         if not E.ha_manuscrito():
@@ -1849,14 +2014,17 @@ class Janela(QMainWindow):
             texto = tr('Reading the manuscript…')
         elif not lido['arquivos']:
             texto = tr('There are no .tex files in this folder.')
-        elif not lido['citacoes']:
-            texto = (tr('No direct quotations. The citations of this manuscript go with paraphrases, and only text in quotation marks or in a '
-                        'block can be checked.') if lido['notas'] else tr('This manuscript does not cite any work yet.'))
+        elif not self.do_manuscrito():
+            texto = (tr('This manuscript does not cite any work yet.') if not lido['notas'] else tr('No paraphrases: all the citations go with direct quotations.') if parafrases else
+                     tr('No direct quotations. The citations of this manuscript go with paraphrases: see them in the button above.'))
         elif niveis['novo'] == n:
-            texto = trn('{n} direct quotation, not checked yet.', '{n} direct quotations, not checked yet.', n)
+            texto = (trn('{n} paraphrase, not compared yet.', '{n} paraphrases, not compared yet.', n) if parafrases else
+                     trn('{n} direct quotation, not checked yet.', '{n} direct quotations, not checked yet.', n))
         else:
             # “1” is written out where the English text would be the same for one and for many.
             frases = {'atencao': trn('{n} needs attention', '{n} need attention', niveis['atencao']),
+                      'perto': trn('{n} on a page that fits', '{n} on pages that fit', niveis['perto']),
+                      'lida': trn('{n} read by you', '{n} read by you', niveis['lida']),
                       'certo': trn('{n} matches', '{n} match', niveis['certo']),
                       'sem': trn('1 could not be checked', '{n} could not be checked', niveis['sem']),
                       'novo': trn('1 not checked yet', '{n} not checked yet', niveis['novo'])}
@@ -1873,10 +2041,11 @@ class Janela(QMainWindow):
         controle = self.conferindo = {'parar': False}
         pasta, registros = E.PASTA, self.registros()
         recorte = self.capitulo.currentData(), self.obra_citada.currentData()
+        quais = 'parafrases' if self.bt_parafrases.isChecked() else 'citacoes'
 
         def trabalho(progresso):
             lido = M.ler(pasta)              # what is saved now is what counts
-            citacoes = M.recortar(lido['citacoes'], *recorte)
+            citacoes = M.recortar(lido[quais], *recorte)
             return lido, L.conferir_citacoes(citacoes, self.banco, registros, lambda n: progresso(n, str(len(citacoes))),
                                              lambda: controle['parar'] or self.fechando)
 
@@ -1913,6 +2082,13 @@ class Janela(QMainWindow):
         lay.addWidget(self.filtro_acervo)
         self.resumo_acervo = rotulo('', 'suave')
         lay.addWidget(self.resumo_acervo)
+        linha = QHBoxLayout()
+        self.bt_sem_numero = botao('', self.filtrar_acervo, linha, dica=tr('The printed page numbers of these works were not found: their citations come out as “p. ?”'))
+        self.bt_sem_numero.setCheckable(True)
+        self.bt_numerar = botao(tr('Number them one by one'), self.numerar_proxima, linha, principal=True,
+                                dica=tr('Opens a page of each work and asks for the number printed on it'))
+        linha.addStretch(1)
+        lay.addLayout(linha)
         self.acervo = QTreeWidget()
         self.acervo.setAccessibleName(tr('Works in the library'))
         self.acervo.setRootIsDecorated(False)
@@ -1959,6 +2135,7 @@ class Janela(QMainWindow):
         if antes != self.obras and self.esquecer_conferencias(lambda *_: True):
             self.mostrar_citacoes()          # a PDF that came or went can change any result
         self.so_imagem = N.obras_so_imagem(self.banco)
+        self.sem_numero = N.obras_sem_numero(self.banco)
         with N.conectar(self.banco) as c:
             self.colecoes = {}
             for oid, nome in c.execute('SELECT obra_id,nome FROM colecoes'):
@@ -2010,17 +2187,29 @@ class Janela(QMainWindow):
 
     def filtrar_acervo(self, *_):
         alvos = N.normalizar(self.filtro_acervo.text()).split()
+        if not self.sem_numero:
+            self.bt_sem_numero.setChecked(False)
+        so_sem = self.bt_sem_numero.isChecked()
+        self.bt_sem_numero.setText(tr('Without page numbers ({n})').format(n=len(self.sem_numero)))
+        self.bt_sem_numero.setVisible(bool(self.sem_numero))
+        self.bt_numerar.setVisible(so_sem)
         n = 0
         for i in range(self.acervo.topLevelItemCount()):
             item = self.acervo.topLevelItem(i)
-            mostra = all(a in item.data(0, Qt.UserRole+2) for a in alvos)
+            mostra = all(a in item.data(0, Qt.UserRole+2) for a in alvos) and (not so_sem or item.data(0, Qt.UserRole) in self.sem_numero)
             item.setHidden(not mostra)
             n += mostra
-        texto = (tr('{n} of {total} works').format(n=n, total=len(self.obras)) if alvos else
+        texto = (tr('{n} of {total} works').format(n=n, total=len(self.obras)) if alvos or so_sem else
                  trn('{n} work', '{n} works', len(self.obras)))
-        if self.so_imagem and not alvos:
+        if self.so_imagem and not alvos and not so_sem:
             texto += ' · '+trn('{n} is image-only and is not searchable', '{n} are image-only and are not searchable', len(self.so_imagem))
         self.resumo_acervo.setText(texto)
+
+    def obras_a_vista(self):
+        """The works of the Library tab in the order of the screen."""
+        por_id = {o['id']: o for o in self.obras}
+        itens = [self.acervo.topLevelItem(i) for i in range(self.acervo.topLevelItemCount())]
+        return [por_id[i.data(0, Qt.UserRole)] for i in itens if not i.isHidden()]
 
     def obra_do_acervo(self):
         item = self.acervo.currentItem()
@@ -2052,6 +2241,8 @@ class Janela(QMainWindow):
         menu.addAction(tr('Reference data…'), lambda: self.completar_obra(o))
         menu.addAction(tr('Copy .bib entry'), lambda: self.proteger(lambda: self.copiar_metadados(p, 'bib')))
         menu.addSeparator()
+        if o['id'] in self.sem_numero:
+            menu.addAction(tr('Say the number of a page…'), lambda: self.perguntar_numero(o, self.pagina_com_numero(o)))
         menu.addAction(tr('Printed page numbers…'), lambda: self.corrigir_paginas(o))
         menu.addAction(tr('Leave out of the search…'), lambda: self.retirar_obra(o))
         menu.exec(self.acervo.viewport().mapToGlobal(ponto) if ponto else self.bt_mais.mapToGlobal(self.bt_mais.rect().bottomLeft()))
@@ -2072,6 +2263,7 @@ class Janela(QMainWindow):
                 self.leitor.fechar_documento()
                 self.painel.mostrar_obra(None)
             self.carregar_acervo()
+            self.grifos.carregar()
             self.recado.mostrar(tr('Left out of the search: {title}').format(title=o['titulo'] or ''))
         self.proteger(agir)
 
@@ -2095,12 +2287,12 @@ class Janela(QMainWindow):
         def andamento(valor, texto):
             self.progresso.setValue(valor)
             self.progresso.setFormat(texto)
-            self.abas.setTabText(3, tr('Library {n}%').format(n=valor))
+            self.abas.setTabText(ACERVO, tr('Library {n}%').format(n=valor))
 
         def terminar():
             self.cache_vocabulario.clear()
             self.atualizando = False
-            self.abas.setTabText(3, tr('Library'))
+            self.abas.setTabText(ACERVO, tr('Library'))
             self.bt_atualiza.setEnabled(True)
             self.bt_fontes.setEnabled(True)
             self.progresso.hide()
@@ -2110,6 +2302,7 @@ class Janela(QMainWindow):
         def receber(r):
             terminar()
             self.carregar_acervo()
+            self.grifos.carregar()
             texto = tr('Your library is up to date.') if not r['novas'] else trn('{n} new or changed work.', '{n} new or changed works.', r['novas'])
             if r['erros']:
                 rel = Path(self.banco).parent/'last-update.txt'
@@ -2167,8 +2360,8 @@ class Janela(QMainWindow):
     def mostrar_fontes(self, texto, mudou=False):
         self.estado_zotero.setText(texto)
         self.estado_zotero.setStyleSheet(f'color:{C.AVISO}; font-weight:600' if mudou else '')
-        self.abas.setTabText(3, tr('Library •') if mudou else tr('Library'))
-        self.abas.setTabToolTip(3, texto if mudou else '')
+        self.abas.setTabText(ACERVO, tr('Library •') if mudou else tr('Library'))
+        self.abas.setTabToolTip(ACERVO, texto if mudou else '')
         if mudou:
             self.recado.mostrar(texto, tr('Update'), self.atualizar, 12000)
 
@@ -2192,6 +2385,8 @@ class Janela(QMainWindow):
             if pedido != self.pedido_fontes:            # the library was updated in the meantime
                 return
             self.verificando = False
+            if r['zotero'] in ('mudou', 'igual'):       # highlights made in Zotero come in without an update
+                self.grifos.conferir_novos()
             pastas = any(G.configurados())
             if r['zotero'] == 'nunca' and not r['pastas']:
                 texto, mudou = tr('Update to load your Zotero library and collections.'), True
