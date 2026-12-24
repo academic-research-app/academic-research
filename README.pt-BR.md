@@ -2,8 +2,8 @@
 
 [English](README.md) · **Português**
 
-[![Testes](https://github.com/DiegoRibeirodeSouza/academic-research/actions/workflows/build.yml/badge.svg)](https://github.com/DiegoRibeirodeSouza/academic-research/actions/workflows/build.yml)
-[![Versão](https://img.shields.io/github/v/release/DiegoRibeirodeSouza/academic-research?label=vers%C3%A3o)](https://github.com/DiegoRibeirodeSouza/academic-research/releases/latest)
+[![Testes](https://github.com/academic-research-app/academic-research/actions/workflows/build.yml/badge.svg)](https://github.com/academic-research-app/academic-research/actions/workflows/build.yml)
+[![Versão](https://img.shields.io/github/v/release/academic-research-app/academic-research?label=vers%C3%A3o)](https://github.com/academic-research-app/academic-research/releases/latest)
 [![Licença: GPL v3+](https://img.shields.io/badge/licen%C3%A7a-GPL--3.0--or--later-blue)](LICENSE)
 
 Um aplicativo de Linux para quem escreve em **LaTeX** e guarda as fontes no **Zotero** ou em **pastas de PDFs**.
@@ -54,7 +54,7 @@ LaTeX ou Markdown.
 
 ### Debian 13, Ubuntu 25.04 ou mais novo, e derivados
 
-Baixe o arquivo `.deb` da [versão mais recente](https://github.com/DiegoRibeirodeSouza/academic-research/releases/latest) e,
+Baixe o arquivo `.deb` da [versão mais recente](https://github.com/academic-research-app/academic-research/releases/latest) e,
 na pasta onde ele foi salvo, rode:
 
 ```bash
@@ -68,7 +68,7 @@ O aplicativo aparece no menu como **Academic Research**. Para remover: `sudo apt
 São necessários o Python 3.11 ou mais novo, o [pipx](https://pipx.pypa.io) e o Poppler (`poppler-utils` e `libpoppler-glib`; os nomes variam):
 
 ```bash
-pipx install git+https://github.com/DiegoRibeirodeSouza/academic-research
+pipx install git+https://github.com/academic-research-app/academic-research
 ```
 
 ```bash
@@ -96,7 +96,7 @@ O [guia](docs/guide.pt-BR.md) explica cada parte do aplicativo, e o [registro de
 ## Desenvolvimento
 
 ```bash
-git clone https://github.com/DiegoRibeirodeSouza/academic-research
+git clone https://github.com/academic-research-app/academic-research
 cd academic-research
 python3 -m venv .venv && .venv/bin/pip install -e .
 .venv/bin/python -m tests
@@ -107,7 +107,7 @@ python3 -m venv .venv && .venv/bin/pip install -e .
 estão em português, a língua em que o aplicativo nasceu; comentários e documentação estão em inglês. A tabela dos arquivos está no
 [README em inglês](README.md#development).
 
-[Relatos de problemas](https://github.com/DiegoRibeirodeSouza/academic-research/issues) e contribuições são bem-vindos, em português ou inglês.
+[Relatos de problemas](https://github.com/academic-research-app/academic-research/issues) e contribuições são bem-vindos, em português ou inglês.
 
 ## Licença e créditos
 

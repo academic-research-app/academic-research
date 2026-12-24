@@ -2,8 +2,8 @@
 
 **English** · [Português](README.pt-BR.md)
 
-[![Tests](https://github.com/DiegoRibeirodeSouza/academic-research/actions/workflows/build.yml/badge.svg)](https://github.com/DiegoRibeirodeSouza/academic-research/actions/workflows/build.yml)
-[![Release](https://img.shields.io/github/v/release/DiegoRibeirodeSouza/academic-research)](https://github.com/DiegoRibeirodeSouza/academic-research/releases/latest)
+[![Tests](https://github.com/academic-research-app/academic-research/actions/workflows/build.yml/badge.svg)](https://github.com/academic-research-app/academic-research/actions/workflows/build.yml)
+[![Release](https://img.shields.io/github/v/release/academic-research-app/academic-research)](https://github.com/academic-research-app/academic-research/releases/latest)
 [![License: GPL v3+](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 
 A Linux desktop application for people who write in **LaTeX** and keep their sources in **Zotero** or in **folders of PDFs**.
@@ -54,7 +54,7 @@ LaTeX or Markdown.
 
 ### Debian 13, Ubuntu 25.04 or later, and derivatives
 
-Download the `.deb` file from the [latest release](https://github.com/DiegoRibeirodeSouza/academic-research/releases/latest) and,
+Download the `.deb` file from the [latest release](https://github.com/academic-research-app/academic-research/releases/latest) and,
 in the folder where it was saved, run:
 
 ```bash
@@ -68,7 +68,7 @@ The application appears in the menu as **Academic Research**. To remove it: `sud
 You need Python 3.11 or later, [pipx](https://pipx.pypa.io) and Poppler (`poppler-utils` and `libpoppler-glib`, names vary):
 
 ```bash
-pipx install git+https://github.com/DiegoRibeirodeSouza/academic-research
+pipx install git+https://github.com/academic-research-app/academic-research
 ```
 
 ```bash
@@ -96,7 +96,7 @@ The [guide](docs/guide.md) explains each part of the application, and the [chang
 ## Development
 
 ```bash
-git clone https://github.com/DiegoRibeirodeSouza/academic-research
+git clone https://github.com/academic-research-app/academic-research
 cd academic-research
 python3 -m venv .venv && .venv/bin/pip install -e .
 .venv/bin/python -m tests
@@ -117,7 +117,7 @@ columns are in Portuguese, the language the application was born in; comments an
 | `export.py`, `bibtex.py` | `.bib` file and export |
 | `manuscript.py`, `checking.py` | Reading of the manuscript and quotation check |
 
-[Issues](https://github.com/DiegoRibeirodeSouza/academic-research/issues) and pull requests are welcome, in English or Portuguese.
+[Issues](https://github.com/academic-research-app/academic-research/issues) and pull requests are welcome, in English or Portuguese.
 
 ## License and credits
 

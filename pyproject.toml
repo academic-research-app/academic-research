@@ -26,9 +26,9 @@ dependencies = ["PySide6-Essentials>=6.7", "snowballstemmer>=2.2"]
 dynamic = ["version"]
 
 [project.urls]
-Homepage = "https://github.com/DiegoRibeirodeSouza/academic-research"
-Changelog = "https://github.com/DiegoRibeirodeSouza/academic-research/blob/main/CHANGELOG.md"
-Issues = "https://github.com/DiegoRibeirodeSouza/academic-research/issues"
+Homepage = "https://github.com/academic-research-app/academic-research"
+Changelog = "https://github.com/academic-research-app/academic-research/blob/main/CHANGELOG.md"
+Issues = "https://github.com/academic-research-app/academic-research/issues"
 
 [project.scripts]
 academic-research = "academic_research.app:main"

@@ -74,7 +74,7 @@
  "This line was not understood: “{line}”. Use three numbers separated by commas.": "Não entendi a linha “{line}”. Use três números separados por vírgulas.",
  "The PDF has {n} pages; one of the ranges goes beyond that.": "O PDF tem {n} páginas; uma das faixas passa disso.",
  "Full guide: {address}": "Guia completo: {address}",
- "https://github.com/DiegoRibeirodeSouza/academic-research/blob/main/docs/guide.md": "https://github.com/DiegoRibeirodeSouza/academic-research/blob/main/docs/guide.pt-BR.md",
+ "https://github.com/academic-research-app/academic-research/blob/main/docs/guide.md": "https://github.com/academic-research-app/academic-research/blob/main/docs/guide.pt-BR.md",
  "PDF: page {n} · Key: {key}": "PDF: página {n} · Chave: {key}",
  "File not found: {path}": "Não encontrei o arquivo {path}.",
  "The key {key} already exists in your .bib file. Nothing was saved.": "A chave {key} já existe no .bib. Nada foi gravado.",

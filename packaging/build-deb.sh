@@ -36,7 +36,7 @@ chmod 755 "$root/usr/bin/academic-research"
 cat > "$doc/copyright" <<'TXT'
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: academic-research
-Source: https://github.com/DiegoRibeirodeSouza/academic-research
+Source: https://github.com/academic-research-app/academic-research
 
 Files: *
 Copyright: 2026 Diego Ribeiro de Souza
@@ -47,7 +47,7 @@ License: GPL-3.0-or-later
  .
  On Debian systems, the full text of the license is in /usr/share/common-licenses/GPL-3.
 TXT
-printf 'academic-research (%s) stable; urgency=medium\n\n  * See https://github.com/DiegoRibeirodeSouza/academic-research/releases\n\n -- Diego Ribeiro de Souza <140985076+DiegoRibeirodeSouza@users.noreply.github.com>  %s\n' \
+printf 'academic-research (%s) stable; urgency=medium\n\n  * See https://github.com/academic-research-app/academic-research/releases\n\n -- Diego Ribeiro de Souza <140985076+DiegoRibeirodeSouza@users.noreply.github.com>  %s\n' \
     "$version" "$date" | gzip -9n > "$doc/changelog.gz"
 install -m 644 CHANGELOG.md "$doc/NEWS.md"
 chmod 644 "$doc/copyright" "$doc/changelog.gz"
@@ -79,7 +79,7 @@ Installed-Size: $(du -k -s "$root/usr" | cut -f1)
 Depends: python3 (>= 3.11), python3-pyside6.qtcore, python3-pyside6.qtgui, python3-pyside6.qtwidgets, python3-pyside6.qtsvg, python3-snowballstemmer, poppler-utils, libpoppler-glib8t64 | libpoppler-glib8, libcairo2
 Recommends: qt6-wayland
 Suggests: zotero, texstudio
-Homepage: https://github.com/DiegoRibeirodeSouza/academic-research
+Homepage: https://github.com/academic-research-app/academic-research
 Description: search your PDFs and cite them in LaTeX with the right page
  Academic Research is a desktop application for people who write papers,
  theses and books in LaTeX and keep their sources in Zotero or in folders.

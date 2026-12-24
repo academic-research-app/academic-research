@@ -1,7 +1,13 @@
 # Changelog
 
 What changed for whoever uses Academic Research, newest first. Version numbers follow [Semantic Versioning](https://semver.org).
-Packages are on the [releases page](https://github.com/DiegoRibeirodeSouza/academic-research/releases).
+Packages are on the [releases page](https://github.com/academic-research-app/academic-research/releases).
+
+## Unreleased
+
+### Changed
+
+- New address: https://github.com/academic-research-app/academic-research. The old links lead there.
 
 ## 1.2.0 – 2026-12-23
 

@@ -268,7 +268,7 @@ def mostrar_ajuda(janela):
     caixa.setWindowTitle(tr('Keyboard shortcuts'))
     caixa.setTextFormat(Qt.RichText)
     caixa.setText(f'<table>{linhas}</table>')
-    caixa.setInformativeText(tr('Full guide: {address}').format(address=tr('https://github.com/DiegoRibeirodeSouza/academic-research/blob/main/docs/guide.md')))
+    caixa.setInformativeText(tr('Full guide: {address}').format(address=tr('https://github.com/academic-research-app/academic-research/blob/main/docs/guide.md')))
     caixa.setStandardButtons(QMessageBox.Close)
     caixa.button(QMessageBox.Close).setText(tr('Close'))
     caixa.exec()
