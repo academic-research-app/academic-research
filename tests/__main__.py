@@ -1,6 +1,7 @@
 """python3 -m tests: runs each test class in its own process, several at the same time."""
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -12,7 +13,7 @@ HERE = Path(__file__).resolve().parent
 
 def run(name):
     start = time.monotonic()
-    p = subprocess.run([sys.executable, '-W', 'ignore', '-m', 'unittest', name], cwd=HERE.parent, capture_output=True, text=True, timeout=300)
+    p = subprocess.run([sys.executable, '-X', 'faulthandler', '-W', 'ignore', '-m', 'unittest', name], cwd=HERE.parent, capture_output=True, text=True, timeout=300)
     return name, p.returncode, time.monotonic()-start, p.stderr
 
 
@@ -26,7 +27,8 @@ with ThreadPoolExecutor(jobs) as pool:
         ran = re.search(r'^Ran (\d+) test', output, re.M)
         total += int(ran[1]) if ran else 0
         failures += code != 0
-        print(f"{'ok  ' if code == 0 else 'FAIL'} {name} ({ran[1] if ran else 0} tests, {seconds:.1f}s)")
+        crash = f', closed by {signal.Signals(-code).name}' if code < 0 else ''      # faulthandler shows where, in the output
+        print(f"{'ok  ' if code == 0 else 'FAIL'} {name} ({ran[1] if ran else 0} tests, {seconds:.1f}s{crash})")
         if code:
             print(output)
 print(f'{total} tests, {failures} failing classes')
