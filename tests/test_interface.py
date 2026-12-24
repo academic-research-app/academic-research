@@ -492,16 +492,17 @@ class ConferirLivro(ComDialogo):
         self.assertEqual(self.linhas(), ['No PDF', 'Matches', 'Matches', 'Matches'])
 
     def test_parar_guarda_o_que_ja_foi_conferido(self):
-        libera, original = threading.Event(), L._julgar
+        comecou, libera, original = threading.Event(), threading.Event(), L._julgar
 
         def lento(cit, *a):
             if cit['texto'].startswith('Outra'):
+                comecou.set()
                 libera.wait(5)
             return original(cit, *a)
         with patch('academic_research.checking._julgar', lento):
             self.w.bt_livro.click()
             fim = time.monotonic()+5
-            while '1 of 4' not in self.w.estado_livro.text() and time.monotonic() < fim:
+            while not (comecou.is_set() and '1 of 4' in self.w.estado_livro.text()) and time.monotonic() < fim:     # the second one is under way
                 self.app.processEvents()
             self.assertEqual((self.w.bt_livro.text(), self.w.capitulo.isEnabled(), self.w.bt_trocar.isEnabled()), ('Stop', False, False))
             self.w.bt_livro.click()
