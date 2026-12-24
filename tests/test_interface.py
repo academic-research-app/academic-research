@@ -719,9 +719,9 @@ class AcervoEZotero(ComDialogo):
             for mudou, aba in ((False, 'Library'), (True, 'Library •')):
                 self.w.assinatura_conferida = None
                 with patch('academic_research.indexer.zotero_mudou', return_value=mudou) as conferir:
-                    self.w.verificar_zotero()
+                    self.w.verificar_fontes()
                     self.esperar()
-                    self.w.verificar_zotero()             # same signature: does not check again
+                    self.w.verificar_fontes()             # same signature: does not check again
                     self.esperar()
                 self.assertEqual((conferir.call_count, self.w.abas.tabText(3)), (1, aba))
 

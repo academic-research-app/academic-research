@@ -50,7 +50,7 @@ EXCLUIDAS = S.DATA / "excluded.txt"
 
 
 def obras_excluidas():
-    """{Zotero key: title} of the works left out of the search even though they are in Zotero."""
+    """{key: title} of the works left out of the search even though their PDF is still there."""
     if not EXCLUIDAS.exists():
         return {}
     saida = {}
@@ -67,7 +67,7 @@ def chaves_excluidas():
 
 def excluir(chave, titulo):
     if chave not in obras_excluidas():
-        atual = EXCLUIDAS.read_text(encoding="utf-8") if EXCLUIDAS.exists() else "# Works left out of the search (Zotero key  # title)\n"
+        atual = EXCLUIDAS.read_text(encoding="utf-8") if EXCLUIDAS.exists() else "# Works left out of the search (key  # title)\n"
         EXCLUIDAS.parent.mkdir(parents=True, exist_ok=True)
         EXCLUIDAS.write_text(atual.rstrip("\n") + f"\n{chave}  # {' '.join(titulo.split())}\n", encoding="utf-8")
 

@@ -6,7 +6,7 @@
 [![Release](https://img.shields.io/github/v/release/DiegoRibeirodeSouza/academic-research)](https://github.com/DiegoRibeirodeSouza/academic-research/releases/latest)
 [![License: GPL v3+](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 
-A Linux desktop application for people who keep their sources in **Zotero** and write in **LaTeX**.
+A Linux desktop application for people who write in **LaTeX** and keep their sources in **Zotero** or in **folders of PDFs**.
 It searches the full text of your PDFs, opens each passage on its page, copies it as a finished LaTeX quotation
 with the right key and page number, and checks every direct quotation of your manuscript against the original.
 
@@ -39,7 +39,13 @@ one chapter or one cited work, and switch between your papers and your thesis wh
 ![The manuscript in use, the filters by section and by work, the status of each quotation and the differences from the PDF](docs/images/en/check.png)
 
 **Works with your `.bib` file.** It recognizes the works you already have there, whatever the citation keys (Better BibTeX included).
-Missing entries are added only after you review them, with a backup and an undo button.
+Missing entries are added only after you review them in a form, with a backup and an undo button. The publisher, the translator, the year
+and other data that are missing are looked up in the title and copyright pages of the PDF, shown beside the form.
+
+![The form with the data of an article, where each one was found, and the first page of the PDF](docs/images/en/bibliography.png)
+
+**Does not depend on Zotero.** Point to one or more folders, or drag PDFs to the window. The title, authors, year and DOI are read from the
+files, and you correct whatever is needed.
 
 **Collects passages while you write.** The basket keeps quotations with your notes, in the order you want, and exports them to
 LaTeX or Markdown.
@@ -73,11 +79,11 @@ The second command adds the application to the menu.
 
 ## First steps
 
-1. Open the application and click **Load my Zotero library**. The first time takes a while, because every PDF is read; after that, only what changed.
+1. Open the application and click **Load my Zotero library** or **Choose folders or PDFs…**. The first time takes a while, because every PDF is read; after that, only what changed.
 2. Open **Preferences** (<kbd>Ctrl</kbd>+<kbd>,</kbd>) and choose your `.bib` file, your citation command and the style of the quotation marks.
 3. Search.
 
-The [guide](docs/guide.md) explains each part of the application.
+The [guide](docs/guide.md) explains each part of the application, and the [changelog](CHANGELOG.md) tells what is new.
 
 ## Good to know
 
@@ -105,7 +111,8 @@ columns are in Portuguese, the language the application was born in; comments an
 | `app.py`, `dialogs.py`, `widgets.py` | Window, dialogs and visual pieces |
 | `reader.py`, `reader_panel.py`, `pdf_engine.py` | PDF reader; Poppler runs in a separate process |
 | `core.py`, `words.py` | Search, basket and page numbers, on SQLite FTS5 |
-| `indexer.py`, `zotero.py` | Reading of Zotero and of the PDFs |
+| `indexer.py`, `zotero.py`, `folders.py` | Reading of Zotero, of the folders and of the PDFs |
+| `front_matter.py`, `reference.py`, `record.py` | Reference data printed in the PDF, and the form that completes them |
 | `pdf_text.py`, `tex.py` | Selection and conversion to LaTeX |
 | `export.py`, `bibtex.py` | `.bib` file and export |
 | `manuscript.py`, `checking.py` | Reading of the manuscript and quotation check |

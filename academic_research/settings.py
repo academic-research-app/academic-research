@@ -17,7 +17,8 @@ FILE = DATA/'settings.json'
 # PAGE and KEY are replaced in each citation. With biblatex, a bare number gets "p." or "pp." from the package itself.
 CITATIONS = (r'\autocite[PAGE]{KEY}', r'\parencite[PAGE]{KEY}', r'\footcite[PAGE]{KEY}', r'\textcite[PAGE]{KEY}',
              r'\cite[p.~PAGE]{KEY}', r'\citep[p.~PAGE]{KEY}', r'\footcite[p.~PAGE]{KEY}')
-DEFAULTS = {'language': '', 'zotero': '', 'bib': '', 'manuscript': '', 'citation': CITATIONS[0], 'quotes': 'tex'}
+# folders and files: PDFs outside Zotero, one path per line. use_zotero: 'yes', 'no' or, until the user chooses, ''.
+DEFAULTS = {'language': '', 'use_zotero': '', 'zotero': '', 'folders': '', 'files': '', 'bib': '', 'manuscript': '', 'citation': CITATIONS[0], 'quotes': 'tex'}
 
 
 def load():

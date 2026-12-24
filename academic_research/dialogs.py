@@ -2,9 +2,9 @@
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QFontDatabase
+from PySide6.QtGui import QColor, QFontDatabase
 from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLineEdit, QListWidget,
-    QListWidgetItem, QMessageBox, QPlainTextEdit, QScrollArea, QTabWidget, QVBoxLayout, QWidget)
+    QListWidgetItem, QMessageBox, QCheckBox, QPlainTextEdit, QTabWidget, QVBoxLayout)
 
 from . import bibtex as B
 from . import indexer as A
@@ -13,6 +13,7 @@ from . import tex as T
 from . import widgets as C
 from . import export as E
 from . import core as N
+from . import folders as G
 from . import zotero as O
 from . import words as P
 from .i18n import LANGUAGES, tr, trn
@@ -41,48 +42,6 @@ class Dialogo(QDialog):
         self.bt_principal = C.botao(texto, lambda: self.janela.proteger(acao), linha, principal=True)
         self.lay.addLayout(linha)
         return linha
-
-
-class DialogoBib(Dialogo):
-    """Shows what will be saved to the .bib file and saves only after confirmation."""
-    def __init__(self, janela, itens):
-        super().__init__(janela, tr('Add to .bib'), 700, 260+min(3, len(itens))*190)
-        self.resultado = None
-        n = len(itens)
-        self.lay.addWidget(C.rotulo(trn('Check before saving. This entry will be added to the end of the file; what is already there does not change.',
-                                       'Check before saving. These {n} entries will be added to the end of the file; what is already there does not change.', n), quebra=True))
-        caminho = C.RotuloCurto(S.short(Path(E.BIB).resolve()), 'suave')
-        self.lay.addWidget(caminho)
-        rolagem = QScrollArea()
-        rolagem.setWidgetResizable(True)
-        rolagem.setFrameShape(QScrollArea.NoFrame)
-        dentro = QWidget()
-        lista = QVBoxLayout(dentro)
-        lista.setContentsMargins(0, 0, 0, 0)
-        self.editores = []
-        for item in itens:
-            if item['parecidas']:
-                aviso = C.rotulo(tr('Note: another edition or year of this work is already in your .bib file ({keys}). '
-                                   'Save it only if it is really a different one.').format(keys=', '.join(item['parecidas'])), quebra=True)
-                aviso.setStyleSheet(f'background:{C.AVISO_FUNDO}; color:{C.AVISO}; padding:6px 9px; border-radius:6px')
-                lista.addWidget(aviso)
-            faltam = [nome for campo, nome in (('autor', tr('author')), ('ano', tr('year')), ('editora', tr('publisher')))
-                      if not item['obra'].get(campo) and (campo != 'editora' or item['obra'].get('tipo', 'book') == 'book')]
-            if faltam:
-                lista.addWidget(C.rotulo(tr('Zotero does not provide: {fields}. You can fill it in here.').format(fields=', '.join(faltam)), 'suave', True))
-            editor = QPlainTextEdit(item['texto'])
-            editor.setFont(fixa())
-            editor.setMinimumHeight(150)
-            lista.addWidget(editor)
-            self.editores.append(editor)
-        rolagem.setWidget(dentro)
-        self.lay.addWidget(rolagem, 1)
-        self.lay.addWidget(C.rotulo(tr('A copy of the current file is kept before saving.'), 'suave', True))
-        self.rodape(tr('Save to .bib'), self.gravar)
-
-    def gravar(self):
-        self.resultado = E.adicionar_ao_bib([e.toPlainText() for e in self.editores])
-        self.accept()
 
 
 class DialogoExportar(Dialogo):
@@ -286,7 +245,7 @@ def readmitir_obras(janela):
         janela.recado.mostrar(tr('No work was left out of the search.'))
         return False
     d = DialogoObras(janela, tr('Works left out of the search'), [(k, t or k) for k, t in itens], set(), tr('Bring back'),
-                     tr('Select the ones that should come back. They reappear after you update from Zotero, if they are '
+                     tr('Select the ones that should come back. They reappear after the update, if they are '
                         'still there.'))
     if d.exec() and d.marcadas():
         O.readmitir(d.marcadas())
@@ -313,6 +272,88 @@ def mostrar_ajuda(janela):
     caixa.setStandardButtons(QMessageBox.Close)
     caixa.button(QMessageBox.Close).setText(tr('Close'))
     caixa.exec()
+
+
+class DialogoFontes(Dialogo):
+    """Where the PDFs are: Zotero, folders and files added one by one."""
+    def __init__(self, janela):
+        super().__init__(janela, tr('Where your PDFs are'), 720, 460)
+        self.lay.addWidget(C.rotulo(tr('Everything is read in place: no PDF is copied, moved or changed.'), quebra=True))
+        self.zotero = QCheckBox(tr('Zotero library ({path})').format(path=S.short(A.ZOTERO.parent)) if A.ZOTERO.exists() else tr('Zotero library (not found on this computer)'))
+        # Checked only if it is already in use: whoever came here to choose folders may not want the whole Zotero library.
+        self.zotero.setChecked(A.usa_zotero(janela.banco) and (S.values['use_zotero'] == 'yes' or bool(N.ler_estado('zotero', janela.banco))))
+        self.zotero.setEnabled(A.ZOTERO.exists() or self.zotero.isChecked())
+        self.marcada = self.zotero.isChecked()
+        self.lay.addWidget(self.zotero)
+        self.lay.addWidget(C.rotulo(tr('Folders (with their subfolders) and PDFs'), 'suave'))
+        self.lista = QListWidget()
+        self.lista.setSelectionMode(QListWidget.ExtendedSelection)
+        self.lista.setAccessibleName(tr('Folders and PDFs'))
+        self.lista.itemSelectionChanged.connect(self.habilitar)
+        self.lay.addWidget(self.lista, 1)
+        self.vazio = C.rotulo(tr('You can also drag folders and PDFs from the file manager to the window of the application.'), 'suave', True)
+        self.lay.addWidget(self.vazio)
+        linha = QHBoxLayout()
+        for texto, acao in ((tr('Add folder…'), self.escolher_pasta), (tr('Add PDFs…'), self.escolher_pdfs)):
+            C.botao(texto, acao, linha).setAutoDefault(False)
+        self.bt_tirar = C.botao(tr('Remove from the list'), self.tirar, linha)
+        self.bt_tirar.setAutoDefault(False)
+        linha.addStretch(1)
+        self.lay.addLayout(linha)
+        self.antes = G.configurados()
+        self.pastas, self.arquivos = map(list, self.antes)
+        self.preencher()
+        self.rodape(tr('Save and update'), self.salvar)
+
+    def preencher(self):
+        self.lista.clear()
+        for caminho in (*self.pastas, *self.arquivos):
+            item = QListWidgetItem(S.short(caminho))
+            item.setData(Qt.UserRole, str(caminho))
+            item.setToolTip(str(caminho))
+            if not caminho.exists():
+                item.setText(tr('{path}  (not available now)').format(path=S.short(caminho)))
+                item.setForeground(QColor(C.AVISO))
+            self.lista.addItem(item)
+        self.habilitar()
+
+    def habilitar(self):
+        self.bt_tirar.setEnabled(bool(self.lista.selectedItems()))
+
+    def acrescentar(self, novos):
+        self.pastas, self.arquivos = G.juntar(novos, self.pastas, self.arquivos)
+        self.preencher()
+
+    def escolher_pasta(self):
+        nome = QFileDialog.getExistingDirectory(self, tr('Choose a folder with PDFs'), str(self.pastas[-1].parent if self.pastas else Path.home()))
+        if nome:
+            self.acrescentar([nome])
+
+    def escolher_pdfs(self):
+        nomes, _ = QFileDialog.getOpenFileNames(self, tr('Choose the PDFs'), str(self.arquivos[-1].parent if self.arquivos else Path.home()), 'PDF (*.pdf *.PDF)')
+        if nomes:
+            self.acrescentar(nomes)
+
+    def tirar(self):
+        fora = {i.data(Qt.UserRole) for i in self.lista.selectedItems()}
+        self.pastas, self.arquivos = ([c for c in lista if str(c) not in fora] for lista in (self.pastas, self.arquivos))
+        self.preencher()
+
+    def salvar(self):
+        marcada = self.zotero.isChecked()
+        saem = {str(c) for lista in self.antes for c in lista}-{str(c) for c in (*self.pastas, *self.arquivos)}
+        if saem or self.marcada and not marcada:
+            perdidas = [o for o in self.janela.obras if (self.marcada and not marcada and not N.de_pasta(o)) or
+                        (N.de_pasta(o) and any(Path(o['arquivo']).is_relative_to(c) for c in saem)
+                         and not any(Path(o['arquivo']).is_relative_to(c) for c in (*self.pastas, *self.arquivos)))]
+            if perdidas and QMessageBox.question(self, self.windowTitle(), trn(
+                    '{n} work will leave the search. Its PDF, your basket and the data you completed are kept.\n\nContinue?',
+                    '{n} works will leave the search. Their PDFs, your basket and the data you completed are kept.\n\nContinue?', len(perdidas)),
+                    QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel) != QMessageBox.Yes:
+                return
+        G.guardar(self.pastas, self.arquivos)
+        S.save(use_zotero='yes' if marcada else 'no')
+        self.accept()
 
 
 class DialogoPreferencias(Dialogo):

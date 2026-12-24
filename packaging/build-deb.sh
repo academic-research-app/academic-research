@@ -49,6 +49,7 @@ License: GPL-3.0-or-later
 TXT
 printf 'academic-research (%s) stable; urgency=medium\n\n  * See https://github.com/DiegoRibeirodeSouza/academic-research/releases\n\n -- Diego Ribeiro de Souza <140985076+DiegoRibeirodeSouza@users.noreply.github.com>  %s\n' \
     "$version" "$date" | gzip -9n > "$doc/changelog.gz"
+install -m 644 CHANGELOG.md "$doc/NEWS.md"
 chmod 644 "$doc/copyright" "$doc/changelog.gz"
 
 cat > "$root/DEBIAN/postinst" <<'SH'
@@ -79,9 +80,9 @@ Depends: python3 (>= 3.11), python3-pyside6.qtcore, python3-pyside6.qtgui, pytho
 Recommends: qt6-wayland
 Suggests: zotero, texstudio
 Homepage: https://github.com/DiegoRibeirodeSouza/academic-research
-Description: search Zotero PDFs and cite them in LaTeX with the right page
+Description: search your PDFs and cite them in LaTeX with the right page
  Academic Research is a desktop application for people who write papers,
- theses and books in LaTeX and keep their sources in Zotero.
+ theses and books in LaTeX and keep their sources in Zotero or in folders.
  .
  It searches the full text of the PDFs, shows each passage on its page, copies
  it as a ready LaTeX quotation with the citation key and the printed page

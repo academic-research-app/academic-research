@@ -51,10 +51,12 @@ def shot(name, widget=None):
     (widget or w).grab().save(str(target/f'{name}.png'))
 
 
-def dialog(name, open_it):
+def dialog(name, open_it, size=None):
     def take():
         d = app.activeModalWidget()
-        app.processEvents()
+        if size:                  # the screen of the offscreen platform is smaller than a real one
+            d.resize(*size)
+        wait(.8)
         d.grab().save(str(target/f'{name}.png'))
         d.reject()
     QTimer.singleShot(500, take)
@@ -113,8 +115,9 @@ w.conferir_livro()
 wait()
 w.quadro_livro.setCurrentItem(w.quadro_livro.topLevelItem(1))
 shot('check')
+dialog('sources', lambda: D.DialogoFontes(w).exec())
 dialog('preferences', lambda: D.DialogoPreferencias(w).exec())
 new = [o for o in w.obras if not E.situacao(o, w.registros())['existe']]
 if new:
-    dialog('bibliography', lambda: w.adicionar_obras_ao_bib(new[:1]))
+    dialog('bibliography', lambda: w.adicionar_obras_ao_bib(new[:1]), (1100, 800))
 w.close()

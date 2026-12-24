@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "academic-research"
-description = "Search your Zotero PDFs, copy quotations with the right page number and check every citation of a LaTeX manuscript. Offline."
+description = "Search the PDFs in Zotero or in your folders, copy quotations with the right page number and check every citation of a LaTeX manuscript. Offline."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "GPL-3.0-or-later"
@@ -27,6 +27,7 @@ dynamic = ["version"]
 
 [project.urls]
 Homepage = "https://github.com/DiegoRibeirodeSouza/academic-research"
+Changelog = "https://github.com/DiegoRibeirodeSouza/academic-research/blob/main/CHANGELOG.md"
 Issues = "https://github.com/DiegoRibeirodeSouza/academic-research/issues"
 
 [project.scripts]

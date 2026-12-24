@@ -1,4 +1,4 @@
-"""Builds the biblatex entry and the citation command from the Zotero metadata."""
+"""Builds the biblatex entry and the citation command from what is known about the work."""
 import re
 
 from . import words as P
@@ -34,7 +34,7 @@ def _nome(n):
 
 def entrada(chave, m):
     """m: dict with tipo, autor ('Surname, Name; ...'), tradutor, titulo, ano, editora, local, edicao,
-    doi, periodico, volume, numero, paginas, url, isbn."""
+    doi, periodico, volume, numero, paginas, url, isbn, subtitulo, organizador, serie, nota."""
     t = m.get("tipo", "book")
     tipo = {"journalArticle": "article", "book": "book", "bookSection": "incollection",
             "thesis": "thesis", "report": "report", "conferencePaper": "inproceedings"}.get(t, "misc")
@@ -45,7 +45,10 @@ def entrada(chave, m):
             campos.append(f"  {k} = {{{v}}},")
     if m.get("autor"):
         add("author", " and ".join(_nome(a) for a in m["autor"].split(";")))
+    if m.get("organizador"):
+        add("editor", " and ".join(_nome(a) for a in m["organizador"].split(";")))
     add("title", m.get("titulo"))
+    add("subtitle", m.get("subtitulo"))
     if tipo == "article":
         add("journaltitle", m.get("periodico"))
         add("volume", m.get("volume"))
@@ -62,10 +65,13 @@ def entrada(chave, m):
             add("publisher", m.get("editora"))
         add("location", m.get("local"))
         add("edition", m.get("edicao"))
+        add("series", m.get("serie"))
+        add("volume", m.get("volume"))
     add("translator", " and ".join(_nome(a) for a in m["tradutor"].split(";")) if m.get("tradutor") else "")
     add("date", m.get("ano"))
     add("doi", m.get("doi"))
     add("isbn", m.get("isbn"))
+    add("note", m.get("nota"))
     if not m.get("doi"):
         add("url", m.get("url"))
     return f"@{tipo}{{{chave},\n" + "\n".join(campos) + "\n}"

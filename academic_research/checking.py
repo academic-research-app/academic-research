@@ -118,7 +118,7 @@ def _julgar(cit, obras, textos, banco, registros):
     s = E.situacao(obra, registros)
     dados = ', '.join(x for x in (obra.get('editora'), str(obra.get('ano') or '')) if x)
     edicao = (tr(' Note: this PDF is a different edition ({details}) from the one in your .bib file.').format(details=dados) if not s['existe'] else
-              tr(' Zotero does not say which edition this PDF is; in another edition the page numbers change.') if s['incerta'] else '')
+              tr(' The edition of this PDF is not known; in another edition the page numbers change.') if s['incerta'] else '')
     if not igual:
         return dict(item, nivel='atencao', rotulo=tr('Text differs'), explica=tr('It is on {where}, with differences. See below.').format(where=onde)+edicao)
     if cit['paginas'] and impressa and not certa:

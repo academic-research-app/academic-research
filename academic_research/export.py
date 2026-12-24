@@ -175,11 +175,14 @@ def comparar(obra, campos):
 
 
 def existente(obra, registros):
+    ligada = N.ficha_da(obra).get('chave_bib')
+    if ligada and any(chave == ligada for chave, _ in registros):
+        return ligada                                  # saved from here: the link is certain
     notas = [(comparar(obra, campos), chave) for chave, campos in registros]
     melhor = max((n for n, _ in notas), default=0)
     iguais = [chave for n, chave in notas if n == melhor]
     if not melhor:
-        # PDF without author or year in Zotero: the link made by hand between the work and the key is used.
+        # PDF without a known author or year: the link made by hand between the work and the key is used.
         sem_dados = not obra.get('autor') and not obra.get('ano')
         return obra.get('bibkey') if sem_dados and obra.get('bibkey') in dict(registros) else None
     # The key already known to the database breaks the tie between two equally good entries.
@@ -187,7 +190,7 @@ def existente(obra, registros):
 
 
 def edicao_incerta(obra, campos):
-    """The .bib file gives a year or edition that Zotero does not confirm: the PDF may be another printing."""
+    """The .bib file gives a year or edition that Zotero and the PDF do not confirm: the PDF may be another printing."""
     if comparar(obra, campos) >= 90:
         return False
     return bool((campos.get('date') or campos.get('year')) and not obra.get('ano')
@@ -215,8 +218,9 @@ def escapar(valor):
 
 
 def metadados_bib(obra):
+    obra = {**obra, **N.ficha_da(obra)}
     # Address and DOI are literal fields in biblatex: escaping "_" or "%" would break the link.
-    m = {k: escapar(v) if isinstance(v, str) and k not in ('url', 'doi') else v for k, v in obra.items()}
+    m = {k: escapar(v) if isinstance(v, str) and k not in ('url', 'doi', 'ficha') else v for k, v in obra.items()}
     if m.get('url'):
         m['url'] = m['url'].strip().replace(' ', '%20')
     m['tipo'] = obra.get('tipo') or 'book'             # controlled word, not escaped
@@ -247,7 +251,7 @@ def resolver_chave(obra, registros, usadas):
     chave = existente(obra, registros)
     if chave:
         return chave, True
-    desejada = obra.get('bibkey')
+    desejada = N.ficha_da(obra).get('chave_bib') or obra.get('bibkey')
     if desejada and desejada not in usadas and re.fullmatch(r'[A-Za-z0-9_:.+-]+', desejada):
         usadas.add(desejada)
         return desejada, False

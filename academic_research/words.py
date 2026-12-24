@@ -1,4 +1,4 @@
-"""Word search in the Zotero works.
+"""Word search in the works of the library.
 
 Everything is rules and word counting: stem of the word (snowball, in the language of each work),
 synonym dictionary (synonyms.txt) and distance between the words on the page.

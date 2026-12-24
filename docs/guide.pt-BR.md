@@ -25,6 +25,25 @@ O botão com os controles deslizantes, ou <kbd>Ctrl</kbd>+<kbd>,</kbd>.
 | `\footcite[PAGE]{KEY}` | nota de rodapé (biblatex) |
 | `\citep[p.~PAGE]{KEY}` | natbib |
 
+## Onde estão os PDFs
+
+Na primeira tela, ou em **Acervo → Pastas e PDFs…**, escolha uma ou mais fontes:
+
+- **Acervo do Zotero:** todas as obras com PDF, com as suas coleções.
+- **Pastas:** todos os PDFs que estão dentro, inclusive nas subpastas. Pastas ocultas são ignoradas.
+- **PDFs avulsos:** arquivos escolhidos um a um.
+
+Você também pode arrastar pastas e PDFs do gerenciador de arquivos para a janela. Nada é copiado, movido ou alterado.
+
+<img src="images/pt-BR/sources.png" width="480" alt="Janela com as pastas e os arquivos em uso">
+
+Sem o Zotero, o título, os autores, o ano, o DOI e outros dados vêm do próprio PDF ou, quando ele não ajuda, do nome do arquivo.
+Um nome como `Autor - Título.pdf` é entendido. Na dúvida, o campo fica vazio: complete em [Dados da referência](#dados-da-referência).
+
+- Você pode mover, renomear ou anotar um PDF dentro das suas pastas: a cesta, a numeração e os dados que você completou são mantidos.
+- O mesmo PDF em dois lugares, ou também no Zotero, entra uma vez só.
+- Se um disco for desligado, as obras dele continuam na pesquisa, mas só abrem quando ele voltar.
+
 ## Pesquisar
 
 Digite as palavras e tecle Enter.
@@ -34,7 +53,7 @@ Digite as palavras e tecle Enter.
 
 As etiquetas azuis embaixo da busca mostram os sinônimos usados. Clique numa delas para desligar os que atrapalham.
 
-**Filtros** limita por autor, coleção do Zotero, ano, distância entre as palavras, obras já citadas no seu manuscrito ou obras
+**Filtros** limita por autor, coleção do Zotero ou pasta, ano, distância entre as palavras, obras já citadas no seu manuscrito ou obras
 escolhidas à mão. **Obras** mostra quantas páginas cada uma tem; clique numa para ver só as passagens dela.
 
 A lista mostra as 300 melhores páginas. A contagem acima dela vale para todas.
@@ -78,13 +97,27 @@ naquele documento, e fica guardada.
 No alto, à direita, uma etiqueta mostra a situação da obra aberta:
 
 - **✓ chave**: já está no seu `.bib`, e é essa chave que as citações usam.
-- **+ .bib**: não está. Clique para ver a entrada, corrigir o que quiser e adicionar.
+- **+ .bib**: não está. Clique para conferir os dados da obra, completar o que falta e adicionar.
 - **Confira a edição**: há uma obra igual, mas de outra edição, ano ou tradução. A página pode não bater.
 
 O arquivo só é alterado quando você confirma. Antes, uma cópia é guardada em `~/.local/share/academic-research/bib-backups/`. A entrada vai para o fim, e
 nada do que já existe é tocado. **Desfazer** volta ao que era, desde que você não tenha editado o arquivo depois.
 
-<img src="images/pt-BR/bibliography.png" width="480" alt="Revisão de uma entrada antes de gravar no .bib">
+### Dados da referência
+
+A ficha mostra os campos da obra e, ao lado de cada um, de onde ele veio: **Zotero**, **você**, o **nome do arquivo** ou a **página do PDF**. Clique na página para vê-la.
+O que faltava é procurado na folha de rosto, na página de créditos e na ficha catalográfica. O aplicativo prefere um campo vazio a um campo errado;
+por isso, um aviso lista o que ainda falta.
+
+![Ficha com os dados de uma obra, o texto da entrada e a página do PDF](images/pt-BR/bibliography.png)
+
+- **Nomes:** `Sobrenome, Nome`, separados por ponto e vírgula. Se você escrever `Nome Sobrenome`, ele é invertido sozinho.
+- **Mais campos** mostra organizador, série, volume, ISBN, nota e outros.
+- **Copiar de…** aparece quando o seu `.bib` tem outro volume da mesma obra.
+- O texto da entrada também pode ser editado direto. Nesse caso, é o texto que será gravado.
+
+O que você completa fica guardado no aplicativo, não no Zotero, e vale para as próximas vezes. Para completar uma obra sem levá-la ao `.bib`, use
+**Mais → Dados da referência…** na aba **Acervo**.
 
 ## Cesta
 
@@ -142,9 +175,9 @@ Não achar um trecho não prova que ele é falso: pode ser outra edição, outra
 
 ## Acervo
 
-Lista as obras. **Mais → Tirar da pesquisa** deixa uma obra de fora sem mexer no Zotero; **Obras fora da pesquisa** traz de volta.
+Lista as obras. **Mais → Tirar da pesquisa** deixa uma obra de fora sem mexer no Zotero nem no PDF; **Obras fora da pesquisa** traz de volta.
 
-Quando algo muda no Zotero, a aba ganha um ponto (**Acervo •**). Clique em **Atualizar do Zotero**. Dá para continuar pesquisando durante a atualização.
+Quando algo muda no Zotero ou nas suas pastas, a aba ganha um ponto (**Acervo •**). Clique em **Atualizar**. Dá para continuar pesquisando durante a atualização.
 
 ## Sinônimos
 
@@ -157,10 +190,10 @@ Tudo fica em `~/.local/share/academic-research`:
 
 | Arquivo | Conteúdo |
 |---|---|
-| `library.sqlite3` | índice dos PDFs, cesta e páginas corrigidas |
+| `library.sqlite3` | índice dos PDFs, cesta, páginas corrigidas e dados completados das obras |
 | `synonyms.txt` | o seu dicionário |
 | `excluded.txt` | obras fora da pesquisa |
-| `settings.json` | preferências |
+| `settings.json` | preferências, com a lista de pastas e arquivos |
 | `bib-backups/` | cópias do `.bib`, feitas antes de cada alteração |
 | `academic-research.log` | erros |
 

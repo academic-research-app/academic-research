@@ -31,18 +31,18 @@ def iniciar(banco=BANCO):
     P.criar_sinonimos()
     with conectar(banco) as c:
         c.execute('PRAGMA journal_mode=WAL')
-        # New database (first run, or a lost data folder): starts empty and is filled from Zotero.
+        # New database (first run, or a lost data folder): starts empty and is filled by indexer.py.
         c.executescript('''
         CREATE TABLE IF NOT EXISTS obras(id INTEGER PRIMARY KEY, chave TEXT UNIQUE, autor TEXT, tradutor TEXT, titulo TEXT,
           ano TEXT, editora TEXT, local TEXT, edicao TEXT, tipo TEXT, doi TEXT, periodico TEXT, volume TEXT, numero TEXT,
           paginas TEXT, url TEXT, isbn TEXT, arquivo TEXT, tamanho INT, n_paginas INT, confianca_pag REAL, no_livro INT,
-          bibkey TEXT, bibkey_existe INT, livro TEXT, idioma TEXT);
+          bibkey TEXT, bibkey_existe INT, livro TEXT, idioma TEXT, ficha TEXT);
         CREATE TABLE IF NOT EXISTS paginas(id INTEGER PRIMARY KEY, obra_id INT, pdf_pag INT, impressa INT, texto TEXT);
         CREATE INDEX IF NOT EXISTS ix_pag_obra ON paginas(obra_id);
         CREATE VIRTUAL TABLE IF NOT EXISTS paginas_fts USING fts5(stems, tokenize='unicode61 remove_diacritics 2');
         ''')
         colunas = {r[1] for r in c.execute('PRAGMA table_info(obras)')}
-        for coluna in ('livro', 'idioma'):
+        for coluna in ('livro', 'idioma', 'ficha'):            # ficha: the data completed by hand, in JSON
             if coluna not in colunas:
                 c.execute(f'ALTER TABLE obras ADD COLUMN {coluna} TEXT')
         c.executescript('''
@@ -56,6 +56,7 @@ def iniciar(banco=BANCO):
           UNIQUE(obra_id,nome));
         CREATE TABLE IF NOT EXISTS arquivos(obra_id INTEGER PRIMARY KEY, tamanho INTEGER, mtime INTEGER);
         CREATE TABLE IF NOT EXISTS estado(chave TEXT PRIMARY KEY, valor TEXT);
+        CREATE TABLE IF NOT EXISTS retiradas(chave TEXT PRIMARY KEY, id INTEGER, ficha TEXT);
         ''')
         if 'ordem' not in {r[1] for r in c.execute('PRAGMA table_info(cesta)')}:
             # The old version accepted only one passage per page; rebuilds the table without losing anything.
@@ -201,6 +202,49 @@ def salvar_faixas(obra_id, faixas, banco=BANCO):
 def listar_obras(banco=BANCO):
     with conectar(banco) as c:
         return [dict(r) for r in c.execute('SELECT * FROM obras ORDER BY titulo')]
+
+
+# Completed fields that are also used by the search, the filters and the Library tab.
+VISIVEIS = ('autor', 'tradutor', 'ano', 'editora', 'local', 'edicao', 'isbn', 'volume', 'numero', 'periodico', 'livro', 'paginas', 'doi', 'url')
+DE_PASTA = 'pdf-'                                      # start of the key of the works that do not come from Zotero
+
+
+def de_pasta(obra):
+    return str(obra.get('chave') or '').startswith(DE_PASTA)
+
+
+def ficha_da(obra):
+    """What the user completed in this work (Zotero and the PDF are not changed)."""
+    ficha = obra.get('ficha')
+    return json.loads(ficha) if ficha else {}
+
+
+def visiveis(obra):
+    """The columns that the completed data change. The title is only replaced when it does not come from Zotero."""
+    ficha = ficha_da(obra)
+    colunas = {k: ficha[k] for k in VISIVEIS if k in ficha}
+    if de_pasta(obra):
+        if ficha.get('titulo'):
+            colunas['titulo'] = ': '.join(filter(None, (ficha['titulo'], ficha.get('subtitulo'))))
+        if ficha.get('tipo'):
+            colunas['tipo'] = ficha['tipo']
+    return colunas
+
+
+def guardar_ficha(obra, mudancas, banco=BANCO):
+    """Keeps the completed fields and returns the columns that changed, to update the screen."""
+    with conectar(banco) as c:
+        r = c.execute('SELECT id,ficha FROM obras WHERE chave=?', (obra['chave'],)).fetchone()
+        if not r:
+            return {}
+        bibkey = mudancas.pop('bibkey', None)
+        ficha = json.dumps({**ficha_da(dict(r)), **mudancas}, ensure_ascii=False)
+        novas = {'ficha': ficha, **visiveis({'chave': obra['chave'], 'ficha': ficha}), **({'bibkey': bibkey} if bibkey else {})}
+        c.execute('UPDATE obras SET '+','.join(k+'=?' for k in novas)+' WHERE id=?', [*novas.values(), r['id']])
+        for item in c.execute('SELECT id,obra FROM cesta WHERE obra_id=?', (r['id'],)).fetchall():
+            c.execute('UPDATE cesta SET obra=? WHERE id=?',
+                      (json.dumps({**json.loads(item['obra']), **novas}, ensure_ascii=False), item['id']))
+    return novas
 
 
 def obras_so_imagem(banco=BANCO):

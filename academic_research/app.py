@@ -21,6 +21,9 @@ from . import widgets as C
 from . import checking as L
 from . import manuscript as M
 from . import dialogs as D
+from . import folders as G
+from . import record as F
+from . import zotero as O
 from . import export as E
 from . import core as N
 from . import tex as T
@@ -165,6 +168,7 @@ class Janela(QMainWindow):
         lay.setContentsMargins(12, 6, 12, 12)
         lay.addWidget(self.divisor)
         self.setCentralWidget(central)
+        self.setAcceptDrops(True)                      # PDFs and folders dragged from the file manager
 
         self.recado = C.Recado(self)
 
@@ -173,11 +177,11 @@ class Janela(QMainWindow):
         self.carregar_acervo()
         self.carregar_cesta()
         self.restaurar_janela()
-        self.assinatura_conferida = None
+        self.assinatura_conferida, self.verificando, self.pedido_fontes, self.ciclos, self.ultimo_aviso = None, False, 0, 0, None
         self.timer = QTimer(self)
-        self.timer.timeout.connect(self.verificar_zotero)
+        self.timer.timeout.connect(self.verificar_fontes)
         self.timer.start(30000)
-        self.verificar_zotero()
+        self.verificar_fontes()
         self.reler_manuscrito()
         self.consulta.setFocus()
 
@@ -484,7 +488,7 @@ class Janela(QMainWindow):
             campos = dict(self.registros())[s['chave']]
             dados = ', '.join(x for x in (tr('edition {n}').format(n=campos['edition']) if campos.get('edition') else '',
                                           campos.get('date') or campos.get('year') or '') if x)
-            ficha.setToolTip(tr('Recognized in your .bib file as {key} ({details}).\nZotero does not give the year or edition of this PDF: '
+            ficha.setToolTip(tr('Recognized in your .bib file as {key} ({details}).\nThe year or edition of this PDF is not known: '
                                'check that it is the same one before citing the page.').format(key=s['chave'], details=dados))
         else:
             C.estado(ficha, 'ligada')
@@ -503,6 +507,7 @@ class Janela(QMainWindow):
             menu.addAction(tr('Copy the key {key}').format(key=s['chave']), lambda: self.copiar_pronto(s['chave'], tr('Key copied: {key}').format(key=s['chave'])))
         else:
             menu.addAction(tr('Add to .bib…'), lambda: self.adicionar_obras_ao_bib([obra]))
+        menu.addAction(tr('Reference data…'), lambda: self.completar_obra(obra))
         menu.addAction(tr('Copy .bib entry'), lambda: self.copiar_metadados_leitor('bib'))
         menu.addAction(tr('Copy citation for this page'), lambda: self.copiar_metadados_leitor('tex'))
         menu.addAction(tr('Copy reference as plain text'), lambda: self.copiar_metadados_leitor('referencia'))
@@ -517,7 +522,7 @@ class Janela(QMainWindow):
             if not novas:
                 self.recado.mostrar(tr('It is already in your .bib file.') if len(obras) == 1 else tr('They are all in your .bib file already.'))
                 return False
-            d = D.DialogoBib(self, novas)
+            d = F.DialogoBib(self, novas)
             if not d.exec() or not d.resultado:
                 return False
             r = d.resultado
@@ -531,10 +536,27 @@ class Janela(QMainWindow):
             return True
         return bool(self.proteger(agir))
 
+    def completar_obra(self, obra):
+        """Corrects the data of a work without saving anything to the .bib file."""
+        def agir():
+            item = E.preparar_adicao([obra])[0]
+            if F.DialogoBib(self, [item], no_bib=False).exec():
+                self.depois_do_bib()
+        if not self.recusar_durante_atualizacao():
+            self.proteger(agir)
+
+    def obra_completada(self, obra, novas):
+        """Takes what was completed to all the copies of this work that are on the screen."""
+        for o in (obra, self.leitor.obra or {}, *self.obras, *(p['obra'] for p in self.resultados)):
+            if o.get('chave') == obra.get('chave'):
+                o.update(novas)
+        self.situacoes = {}
+
     def depois_do_bib(self):
         self.registros()
         self.atualizar_ficha_bib()
         self.preencher_acervo()
+        self.carregar_cesta()
 
     # ---------- Search tab ----------
     def construir_busca(self):
@@ -593,7 +615,7 @@ class Janela(QMainWindow):
         self.citadas = QCheckBox(tr('Only works cited in my manuscript'))
         f.addWidget(rotulo(tr('Author'), 'suave'), 0, 0)
         f.addWidget(self.autor, 0, 1)
-        f.addWidget(rotulo(tr('Collection'), 'suave'), 1, 0)
+        f.addWidget(rotulo(tr('Collection or folder'), 'suave'), 1, 0)
         f.addWidget(self.colecao, 1, 1)
         anos = QHBoxLayout()
         anos.setSpacing(8)
@@ -715,9 +737,10 @@ class Janela(QMainWindow):
         """Screen without results: first steps, or what to try when nothing was found."""
         if titulo is None and not self.obras:
             titulo = tr('Welcome')
-            texto = tr('Load your Zotero library to search the full text of its PDFs. It is only read, never changed. '
-                       'Then choose your .bib file in Preferences.')
-            sugestoes = [(tr('Load my Zotero library'), self.atualizar), (tr('Preferences'), self.preferencias)]
+            texto = tr('Where are your PDFs? They are only read, never changed. You can use Zotero, folders of your computer or both, and '
+                       'also drag PDFs to this window. Then choose your .bib file in Preferences.')
+            sugestoes = [(tr('Load my Zotero library'), self.carregar_zotero), (tr('Choose folders or PDFs…'), self.escolher_fontes)]
+            sugestoes = (sugestoes if A.ZOTERO.exists() else sugestoes[::-1])+[(tr('Preferences'), self.preferencias)]
         self.titulo_inicio.setText(titulo or tr('What are you looking for?'))
         self.texto_inicio.setText(texto or tr('Describe a topic in your own words. The search covers inflections and synonyms and shows the '
                                               'work and the page. Use quotation marks for an exact phrase.'))
@@ -1884,7 +1907,7 @@ class Janela(QMainWindow):
         lay.setContentsMargins(0, 10, 4, 4)
         lay.setSpacing(8)
         self.filtro_acervo = QLineEdit()
-        self.filtro_acervo.setPlaceholderText(tr('Filter by title, author, year or collection'))
+        self.filtro_acervo.setPlaceholderText(tr('Filter by title, author, year, collection or folder'))
         self.filtro_acervo.setClearButtonEnabled(True)
         self.filtro_acervo.textChanged.connect(self.filtrar_acervo)
         lay.addWidget(self.filtro_acervo)
@@ -1917,7 +1940,8 @@ class Janela(QMainWindow):
         linha = QHBoxLayout()
         self.estado_zotero = rotulo('', quebra=True)
         linha.addWidget(self.estado_zotero, 1)
-        self.bt_atualiza = botao(tr('Update from Zotero'), self.atualizar, linha)
+        self.bt_atualiza = botao(tr('Update'), self.atualizar, linha)
+        self.bt_fontes = botao(tr('Folders and PDFs…'), self.escolher_fontes, linha, dica=tr('Choose where your PDFs are: Zotero, folders or files'))
         z.addLayout(linha)
         self.progresso = QProgressBar()
         self.progresso.hide()
@@ -1964,7 +1988,7 @@ class Janela(QMainWindow):
             item.setData(0, Qt.UserRole, o['id'])
             item.setData(3, Qt.UserRole+1, ordem)
             item.setToolTip(0, f"{o['titulo']}\n"+tr('{n} pages').format(n=o['n_paginas'] or '?')+
-                            ('\n'+tr('Collections: {names}').format(names=', '.join(self.colecoes[o['id']])) if o['id'] in self.colecoes else ''))
+                            ('\n'+(tr('Folders: {names}') if N.de_pasta(o) else tr('Collections: {names}')).format(names=', '.join(self.colecoes[o['id']])) if o['id'] in self.colecoes else ''))
             if o['id'] in self.so_imagem:
                 item.setText(0, item.text(0)+tr(' (image only)'))
                 item.setToolTip(0, item.toolTip(0)+tr('\nThis PDF is image-only: you can read it, but not search or copy it.'))
@@ -2025,6 +2049,7 @@ class Janela(QMainWindow):
         menu.addSeparator()
         if not self.situacao(o)['existe']:
             menu.addAction(tr('Add to .bib…'), lambda: self.adicionar_obras_ao_bib([o]))
+        menu.addAction(tr('Reference data…'), lambda: self.completar_obra(o))
         menu.addAction(tr('Copy .bib entry'), lambda: self.proteger(lambda: self.copiar_metadados(p, 'bib')))
         menu.addSeparator()
         menu.addAction(tr('Printed page numbers…'), lambda: self.corrigir_paginas(o))
@@ -2035,8 +2060,8 @@ class Janela(QMainWindow):
     def retirar_obra(self, o):
         if self.recusar_durante_atualizacao():
             return
-        resposta = QMessageBox.question(self, tr('Leave out of the search'), tr('Leave “{title}” out of the search?\n\nThe work stays in Zotero and on your '
-                                          'computer. To bring it back: Library → Works left out of the search.').format(title=o['titulo']),
+        resposta = QMessageBox.question(self, tr('Leave out of the search'), tr('Leave “{title}” out of the search?\n\nIts PDF stays where it is, '
+                                          'on your computer. To bring it back: Library → Works left out of the search.').format(title=o['titulo']),
                                         QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel)
         if resposta != QMessageBox.Yes:
             return
@@ -2054,12 +2079,14 @@ class Janela(QMainWindow):
         if not self.recusar_durante_atualizacao() and self.proteger(lambda: D.readmitir_obras(self)):
             self.atualizar()
 
-    # ---------- Zotero ----------
+    # ---------- Zotero and folders ----------
     def atualizar(self):
         if self.atualizando:
             return
-        self.atualizando = True
+        self.atualizando, self.verificando = True, False
+        self.pedido_fontes += 1
         self.bt_atualiza.setEnabled(False)
+        self.bt_fontes.setEnabled(False)
         self.progresso.setValue(0)
         self.progresso.setFormat(tr('Preparing…'))
         self.progresso.show()
@@ -2075,9 +2102,10 @@ class Janela(QMainWindow):
             self.atualizando = False
             self.abas.setTabText(3, tr('Library'))
             self.bt_atualiza.setEnabled(True)
+            self.bt_fontes.setEnabled(True)
             self.progresso.hide()
-            self.assinatura_conferida = None
-            self.verificar_zotero()
+            self.assinatura_conferida = self.ultimo_aviso = None
+            self.verificar_fontes()
 
         def receber(r):
             terminar()
@@ -2099,7 +2127,44 @@ class Janela(QMainWindow):
         self.executar(lambda progresso: A.atualizar(progresso, self.banco, cancelado=lambda: self.fechando), receber,
                       erro=falhar, progresso=andamento)
 
-    def mostrar_zotero(self, texto, mudou=False):
+    def carregar_zotero(self):
+        S.save(use_zotero='yes')
+        self.atualizar()
+
+    def escolher_fontes(self):
+        if not self.recusar_durante_atualizacao() and D.DialogoFontes(self).exec():
+            self.atualizar()
+
+    def dragEnterEvent(self, evento):
+        if self.pdfs_arrastados(evento):
+            evento.acceptProposedAction()
+
+    def dropEvent(self, evento):
+        novos = self.pdfs_arrastados(evento)
+        evento.acceptProposedAction()
+        self.proteger(lambda: self.acrescentar_pdfs(novos))
+
+    def pdfs_arrastados(self, evento):
+        caminhos = [Path(u.toLocalFile()) for u in evento.mimeData().urls() if u.isLocalFile()]
+        return [c for c in caminhos if c.is_dir() or G.e_pdf(c)]
+
+    def acrescentar_pdfs(self, novos):
+        """Folders and PDFs dragged to the window become part of the library."""
+        if self.recusar_durante_atualizacao():
+            return
+        depois = G.juntar(novos, *G.configurados())
+        # Dragging again a PDF that had been left out of the search is a way of asking for it back.
+        fora = {k for k in O.chaves_excluidas() if k.startswith(N.DE_PASTA)}
+        voltam = fora & {G.chave_de(G.impressao(c)) for c in novos if c.is_file()} if fora else set()
+        if voltam:
+            O.readmitir(voltam)
+        elif depois == G.configurados() and not A.pastas_mudaram(self.banco):
+            self.recado.mostrar(tr('It is already in your library.'))
+            return
+        G.guardar(*depois)
+        self.atualizar()
+
+    def mostrar_fontes(self, texto, mudou=False):
         self.estado_zotero.setText(texto)
         self.estado_zotero.setStyleSheet(f'color:{C.AVISO}; font-weight:600' if mudou else '')
         self.abas.setTabText(3, tr('Library •') if mudou else tr('Library'))
@@ -2107,37 +2172,49 @@ class Janela(QMainWindow):
         if mudou:
             self.recado.mostrar(texto, tr('Update'), self.atualizar, 12000)
 
-    def verificar_zotero(self):
-        """Compares with Zotero outside the window, and only when its file changed since the last time."""
-        if self.atualizando or self.fechando:
+    def verificar_fontes(self):
+        """Compares with Zotero and with the folders outside the window. Without folders, only when the Zotero file changed since the last time."""
+        if self.atualizando or self.fechando or self.verificando:
             return
         try:
-            if not A.ZOTERO.exists():
-                self.mostrar_zotero(tr('Zotero not found. The search still works with what was already read.'))
+            agora = A.assinatura(A.ZOTERO)
+            self.ciclos += 1
+            if agora == self.assinatura_conferida and (not any(G.configurados()) or self.ciclos % 4):     # folders: every two minutes
                 return
-            agora = A.assinatura()
-            if agora == self.assinatura_conferida:
-                return
-            gravada = N.ler_estado('zotero', self.banco)
         except Exception:
             logging.exception('Zotero check')
             return
-        self.assinatura_conferida = agora
-        if not gravada:
-            self.mostrar_zotero(tr('Update from Zotero to load your library and collections.'), True)
-            return
+        self.assinatura_conferida, self.verificando = agora, True
+        self.pedido_fontes += 1
+        pedido = self.pedido_fontes
 
-        def receber(mudou):
-            if self.atualizando:
+        def receber(r):
+            if pedido != self.pedido_fontes:            # the library was updated in the meantime
                 return
-            if mudou:
-                self.mostrar_zotero(tr('Zotero has changed since the last reading.'), True)
+            self.verificando = False
+            pastas = any(G.configurados())
+            if r['zotero'] == 'nunca' and not r['pastas']:
+                texto, mudou = tr('Update to load your Zotero library and collections.'), True
+            elif r['zotero'] in ('mudou', 'nunca') and r['pastas']:
+                texto, mudou = tr('Zotero and your folders have changed since the last reading.'), True
+            elif r['zotero'] in ('mudou', 'nunca'):
+                texto, mudou = tr('Zotero has changed since the last reading.'), True
+            elif r['pastas']:
+                texto, mudou = tr('The PDFs in your folders have changed since the last reading.'), True
+            elif r['zotero'] == 'ausente' and not (pastas and not self.obras):
+                texto, mudou = tr('Zotero not found. The search still works with what was already read.') if self.obras else tr('Zotero not found. You can choose folders with PDFs.'), False
             else:
-                self.mostrar_zotero(tr('Your library is in sync with Zotero.'))
+                texto, mudou = tr('Your library is in sync with Zotero.') if r['zotero'] == 'igual' and not pastas else tr('Your library is up to date.'), False
+            if r['ausentes']:
+                texto += ' '+tr('Not available now, or without PDFs: {places}.').format(places=', '.join(r['ausentes']))
+            novidade = (texto, mudou) != self.ultimo_aviso
+            self.ultimo_aviso = texto, mudou
+            self.mostrar_fontes(texto, mudou) if novidade or not mudou else None
 
         def falhar(_):
-            self.assinatura_conferida = None         # Zotero is writing right now; tries again in the next cycle
-        self.executar(lambda _: A.zotero_mudou(gravada, self.banco), receber, erro=falhar)
+            if pedido == self.pedido_fontes:
+                self.verificando, self.assinatura_conferida = False, None     # Zotero is writing right now; tries again in the next cycle
+        self.executar(lambda _: A.conferir_fontes(self.banco), receber, erro=falhar)
 
     def editar_sinonimos(self):
         d = D.DialogoSinonimos(self, (self.resultado or {}).get('sugestoes', []))
@@ -2154,7 +2231,7 @@ class Janela(QMainWindow):
             self.trocou_manuscrito()
         if A.ZOTERO != zotero:
             self.assinatura_conferida = None
-            self.verificar_zotero()
+            self.verificar_fontes()
 
 
 def main():

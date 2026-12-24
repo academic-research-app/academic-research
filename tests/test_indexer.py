@@ -58,6 +58,16 @@ class Atualizacao(unittest.TestCase):
         self.assertEqual(self.zotero.read_bytes(),self.antes)
         self.assertEqual(self.pdf.read_bytes(),b'PDF de teste')
 
+    def test_dados_completados_sobrevivem_a_atualizacao(self):
+        with patch.object(A, 'extrair', return_value=self.extracao()):
+            self.rodar()
+            obra = N.listar_obras(self.banco)[0]
+            N.guardar_ficha(obra, {'editora': 'Casa Azul', 'subtitulo': 'ensaio', 'chave_bib': 'k'}, self.banco)
+            self.assertFalse(A.zotero_mudou('outra assinatura', self.banco, self.zotero))
+            self.rodar()
+        depois = N.listar_obras(self.banco)[0]
+        self.assertEqual((depois['editora'], N.ficha_da(depois)['subtitulo'], depois['titulo']), ('Casa Azul', 'ensaio', obra['titulo']))
+
     def test_falha_extracao_preserva_paginas(self):
         with patch.object(A,'extrair',side_effect=ValueError('PDF inválido')):
             r=self.rodar()

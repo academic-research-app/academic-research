@@ -191,7 +191,7 @@ def _servir():
             p = json.loads(linha)
             cabeca, corpo = comandos[p['cmd']](p)
         except FileNotFoundError:
-            cabeca, corpo = {'erro': 'PDF not found. Check that the file is available in Zotero.'}, b''
+            cabeca, corpo = {'erro': 'PDF not found. Check that the file is still in its place.'}, b''
         except Exception as e:
             cabeca, corpo = {'erro': str(e) or 'Could not read the PDF.'}, b''
         cabeca['bytes'] = len(corpo)

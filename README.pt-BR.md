@@ -6,7 +6,7 @@
 [![Versão](https://img.shields.io/github/v/release/DiegoRibeirodeSouza/academic-research?label=vers%C3%A3o)](https://github.com/DiegoRibeirodeSouza/academic-research/releases/latest)
 [![Licença: GPL v3+](https://img.shields.io/badge/licen%C3%A7a-GPL--3.0--or--later-blue)](LICENSE)
 
-Um aplicativo de Linux para quem guarda as fontes no **Zotero** e escreve em **LaTeX**.
+Um aplicativo de Linux para quem escreve em **LaTeX** e guarda as fontes no **Zotero** ou em **pastas de PDFs**.
 Ele pesquisa no texto completo dos seus PDFs, abre cada passagem na página certa, copia a citação pronta em LaTeX,
 com a chave e o número da página, e confere cada citação direta do seu manuscrito com o original.
 
@@ -39,7 +39,13 @@ um capítulo ou uma obra citada, e alterne entre os seus artigos e a sua tese qu
 ![O manuscrito em uso, os filtros por seção e por obra, a situação de cada citação e as diferenças para o PDF](docs/images/pt-BR/check.png)
 
 **Trabalha com o seu arquivo `.bib`.** Reconhece as obras que já estão lá, quaisquer que sejam as chaves (inclusive as do Better BibTeX).
-O que falta só é acrescentado depois que você revisa, com cópia de segurança e botão de desfazer.
+O que falta só é acrescentado depois que você revisa, numa ficha, com cópia de segurança e botão de desfazer. Editora, tradutor, ano e outros
+dados que faltam são procurados na folha de rosto e na página de créditos do PDF, que aparece ao lado da ficha.
+
+![A ficha com os dados de um artigo, onde cada um foi encontrado, e a primeira página do PDF](docs/images/pt-BR/bibliography.png)
+
+**Não depende do Zotero.** Aponte uma ou mais pastas, ou arraste PDFs para a janela. Título, autores, ano e DOI são lidos dos próprios
+arquivos, e você corrige o que for preciso.
 
 **Junta passagens enquanto você escreve.** A cesta guarda citações com as suas notas, na ordem que você quiser, e exporta para
 LaTeX ou Markdown.
@@ -73,11 +79,11 @@ O segundo comando põe o aplicativo no menu.
 
 ## Primeiros passos
 
-1. Abra o aplicativo e clique em **Carregar meu acervo do Zotero**. A primeira vez demora, porque todos os PDFs são lidos; depois, só o que mudou.
+1. Abra o aplicativo e clique em **Carregar meu acervo do Zotero** ou em **Escolher pastas ou PDFs…**. A primeira vez demora, porque todos os PDFs são lidos; depois, só o que mudou.
 2. Abra as **Preferências** (<kbd>Ctrl</kbd>+<kbd>,</kbd>) e escolha o seu arquivo `.bib`, o comando de citação e o estilo das aspas.
 3. Pesquise.
 
-O [guia](docs/guide.pt-BR.md) explica cada parte do aplicativo. A interface segue o idioma do sistema; dá para trocar nas Preferências.
+O [guia](docs/guide.pt-BR.md) explica cada parte do aplicativo, e o [registro de mudanças](CHANGELOG.md) (em inglês) conta o que há de novo. A interface segue o idioma do sistema; dá para trocar nas Preferências.
 
 ## Bom saber
 

@@ -25,6 +25,25 @@ The button with the sliders, or <kbd>Ctrl</kbd>+<kbd>,</kbd>.
 | `\footcite[PAGE]{KEY}` | footnote (biblatex) |
 | `\citep[p.~PAGE]{KEY}` | natbib |
 
+## Where the PDFs are
+
+On the first screen, or in **Library → Folders and PDFs…**, choose one or more sources:
+
+- **Zotero library:** all the works with a PDF, with their collections.
+- **Folders:** all the PDFs inside, including subfolders. Hidden folders are ignored.
+- **Single PDFs:** files chosen one by one.
+
+You can also drag folders and PDFs from the file manager to the window. Nothing is copied, moved or changed.
+
+<img src="images/en/sources.png" width="480" alt="Window with the folders and files in use">
+
+Without Zotero, the title, the authors, the year, the DOI and other data come from the PDF itself or, when it does not help, from the name of the file.
+A name like `Author - Title.pdf` is understood. When there is doubt, the field stays empty: complete it in [Reference data](#reference-data).
+
+- You can move, rename or annotate a PDF inside your folders: the basket, the page numbers and the data you completed are kept.
+- The same PDF in two places, or also in Zotero, comes in only once.
+- If a disk is disconnected, its works stay in the search, but cannot be opened until it is back.
+
 ## Search
 
 Type the words and press Enter.
@@ -34,7 +53,7 @@ Type the words and press Enter.
 
 The blue labels below the search box show the synonyms in use. Click one to turn off those that get in the way.
 
-**Filters** limits the search by author, Zotero collection, year, distance between the words, works already cited in your manuscript or works
+**Filters** limits the search by author, Zotero collection or folder, year, distance between the words, works already cited in your manuscript or works
 chosen by hand. **Works** shows how many pages each work has; click one to see only its passages.
 
 The list shows the 300 best pages. The count above it includes all of them.
@@ -78,13 +97,27 @@ in that document, and is remembered.
 At the top right, a label shows the situation of the open work:
 
 - **✓ key**: it is in your `.bib` file, and that is the key the citations use.
-- **+ .bib**: it is not. Click to see the entry, correct whatever you like and add it.
+- **+ .bib**: it is not. Click to check the data of the work, complete what is missing and add it.
 - **Check the edition**: the same work is there, but in another edition, year or translation. The page may not match.
 
 The file changes only when you confirm. A copy is kept first, in `~/.local/share/academic-research/bib-backups/`. The entry goes to the end, and
 nothing that already exists is touched. **Undo** restores the file, as long as you have not edited it since.
 
-<img src="images/en/bibliography.png" width="480" alt="Review of an entry before it is added to the .bib file">
+### Reference data
+
+The form shows the fields of the work, and beside each one where it came from: **Zotero**, **you**, the **file name** or the **page of the PDF**. Click the page to see it.
+What was missing is looked up in the title page, the copyright page and the cataloging record. The application prefers an empty field to a wrong one,
+so a warning lists what is still missing.
+
+![Form with the data of a work, the text of the entry and the page of the PDF](images/en/bibliography.png)
+
+- **Names:** `Surname, Name`, separated by semicolons. If you type `Name Surname`, it is inverted for you.
+- **More fields** shows editor, series, volume, ISBN, note and others.
+- **Copy from…** appears when your `.bib` file has another volume of the same work.
+- The text of the entry can also be edited directly. In that case, the text is what will be saved.
+
+What you complete is kept in the application, not in Zotero, and is used again the next time. To complete a work without adding it to the `.bib` file, use
+**More → Reference data…** in the **Library** tab.
 
 ## Basket
 
@@ -142,9 +175,9 @@ Not finding a passage does not prove that it is false: it may be another edition
 
 ## Library
 
-Lists the works. **More → Leave out of the search** ignores a work without touching Zotero; **Works left out of the search** brings it back.
+Lists the works. **More → Leave out of the search** ignores a work without touching Zotero or the PDF; **Works left out of the search** brings it back.
 
-When something changes in Zotero, the tab shows a dot (**Library •**). Click **Update from Zotero**. You can keep searching during the update.
+When something changes in Zotero or in your folders, the tab shows a dot (**Library •**). Click **Update**. You can keep searching during the update.
 
 ## Synonyms
 
@@ -157,10 +190,10 @@ Everything is in `~/.local/share/academic-research`:
 
 | File | Content |
 |---|---|
-| `library.sqlite3` | index of the PDFs, basket and corrected page numbers |
+| `library.sqlite3` | index of the PDFs, basket, corrected page numbers and completed reference data |
 | `synonyms.txt` | your dictionary |
 | `excluded.txt` | works left out of the search |
-| `settings.json` | preferences |
+| `settings.json` | preferences, with the list of folders and files |
 | `bib-backups/` | copies of the `.bib` file, made before each change |
 | `academic-research.log` | errors |
 
